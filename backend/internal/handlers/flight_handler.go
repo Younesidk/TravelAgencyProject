@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"travelagency/internal/clients"
+	"travelagency/internal/messages"
 	"travelagency/internal/validators"
 )
 
@@ -28,7 +29,7 @@ func (h *FlightHandler) Status(c *gin.Context) {
 	switch {
 	case flightNumber != "":
 		if _, err := clients.NormalizeFlightNumber(flightNumber); err != nil {
-			badRequest(c, "flight_number", err.Error())
+			badRequest(c, "flight_number", messages.From(err))
 			return
 		}
 		result, err := h.flights.StatusByFlightNumber(ctx, flightNumber)
@@ -40,12 +41,12 @@ func (h *FlightHandler) Status(c *gin.Context) {
 
 	case airport != "":
 		if _, err := clients.NormalizeAirport(airport); err != nil {
-			badRequest(c, "airport", err.Error())
+			badRequest(c, "airport", messages.From(err))
 			return
 		}
 		direction := c.DefaultQuery("direction", "departure")
 		if direction != "departure" && direction != "arrival" {
-			badRequest(c, "direction", "direction must be departure or arrival")
+			badRequest(c, "direction", messages.New("flight.direction_invalid", "direction must be departure or arrival"))
 			return
 		}
 		result, err := h.flights.StatusByAirport(ctx, airport, direction)
@@ -56,7 +57,7 @@ func (h *FlightHandler) Status(c *gin.Context) {
 		c.JSON(http.StatusOK, result)
 
 	default:
-		badRequest(c, "flight_number", "give a flight number or an airport code")
+		badRequest(c, "flight_number", messages.New("flight.lookup_required", "give a flight number or an airport code"))
 	}
 }
 
@@ -68,19 +69,19 @@ func (h *FlightHandler) Search(c *gin.Context) {
 
 	origin, err := clients.NormalizeAirport(c.Query("origin"))
 	if err != nil {
-		errs.Add("origin", err.Error())
+		errs.Add("origin", messages.From(err))
 	}
 	destination, err := clients.NormalizeAirport(c.Query("destination"))
 	if err != nil {
-		errs.Add("destination", err.Error())
+		errs.Add("destination", messages.From(err))
 	}
 	if origin != "" && origin == destination {
-		errs.Add("destination", "origin and destination must be different airports")
+		errs.Add("destination", messages.New("airport.same", "origin and destination must be different airports"))
 	}
 
 	departureDate, returnDate := c.Query("departure_date"), c.Query("return_date")
 	if departureDate == "" {
-		errs.Add("flight_departure_date", "departure date is required (YYYY-MM-DD)")
+		errs.Add("flight_departure_date", messages.New("flight.departure_required", "departure date is required (YYYY-MM-DD)"))
 	}
 	_, _, dateErrs := validators.ValidateFlightDates(departureDate, returnDate, today)
 	errs.Merge(dateErrs)

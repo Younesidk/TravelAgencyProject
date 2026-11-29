@@ -1,33 +1,34 @@
-import { Activity, BedDouble, Compass, Luggage, Plane, ShieldCheck, ShieldOff } from "lucide-react";
+import { Activity, BedDouble, Compass, Languages, Luggage, Plane, ShieldCheck, ShieldOff } from "lucide-react";
 import type { ReactNode } from "react";
 import { hasFlight, useApp } from "./state/AppContext";
 import type { TabId } from "./state/AppContext";
+import { LANGUAGES, useI18n } from "./i18n";
+import type { Key } from "./i18n";
 import TripExplorer from "./pages/TripExplorer";
 import MyBookings from "./pages/MyBookings";
 import HotelsManager from "./pages/HotelsManager";
 import FlightTracker from "./pages/FlightTracker";
 import ApiInspector from "./pages/ApiInspector";
 
-const TABS: { id: TabId; label: string; icon: ReactNode }[] = [
-  { id: "explorer", label: "Trip Explorer", icon: <Compass className="size-4" aria-hidden /> },
-  { id: "bookings", label: "My Bookings", icon: <Luggage className="size-4" aria-hidden /> },
-  { id: "hotels", label: "Hotels Database", icon: <BedDouble className="size-4" aria-hidden /> },
-  { id: "flights", label: "Flights", icon: <Plane className="size-4" aria-hidden /> },
-  { id: "inspector", label: "API Inspector", icon: <Activity className="size-4" aria-hidden /> },
+const TABS: { id: TabId; label: Key; icon: ReactNode }[] = [
+  { id: "explorer", label: "tab.explorer", icon: <Compass className="size-4" aria-hidden /> },
+  { id: "bookings", label: "tab.bookings", icon: <Luggage className="size-4" aria-hidden /> },
+  { id: "hotels", label: "tab.hotels", icon: <BedDouble className="size-4" aria-hidden /> },
+  { id: "flights", label: "tab.flights", icon: <Plane className="size-4" aria-hidden /> },
+  { id: "inspector", label: "tab.inspector", icon: <Activity className="size-4" aria-hidden /> },
 ];
 
 export default function App() {
   const { tab, setTab, selectedFlight, clientValidation, setClientValidation } = useApp();
+  const { t } = useI18n();
 
   return (
     <div className="min-h-screen">
       <header className="border-b border-line bg-card">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 pt-4 pb-3">
           <div>
-            <p className="font-display text-2xl leading-tight font-semibold text-ink">Travel Agency Desk</p>
-            <p className="text-[13px] text-muted">
-              Seven specialised APIs, orchestrated in Go, stored in SQLite.
-            </p>
+            <p className="font-display text-2xl leading-tight font-semibold text-ink">{t("app.title")}</p>
+            <p className="text-[13px] text-muted">{t("app.tagline")}</p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -36,11 +37,13 @@ export default function App() {
                 type="button"
                 onClick={() => setTab("flights")}
                 className="flex items-center gap-1.5 rounded-md border border-brand/30 bg-brand-soft px-2.5 py-1.5 text-[13px] text-brand-dark hover:border-brand"
-                title="Flight selected in the Flights tab. It is pre-filled when you book a hotel."
+                title={t("app.flightSelectedHint")}
               >
-                <Plane className="size-3.5" aria-hidden />
-                <span className="font-mono">{selectedFlight.flight_number}</span>
-                <span>selected</span>
+                <Plane className="size-3.5 rtl:-scale-x-100" aria-hidden />
+                <span className="font-mono" dir="ltr">
+                  {selectedFlight.flight_number}
+                </span>
+                <span>{t("app.flightSelected")}</span>
               </button>
             )}
 
@@ -49,14 +52,14 @@ export default function App() {
               className={`flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 text-[13px] ${
                 clientValidation ? "border-line-strong text-ink" : "border-warn/50 bg-warn-soft text-ink"
               }`}
-              title="Off: forms are sent without the Zod checks, so the Go backend's HTTP 400 answers become visible."
+              title={t("app.browserValidationHint")}
             >
               {clientValidation ? (
                 <ShieldCheck className="size-4 text-ok" aria-hidden />
               ) : (
                 <ShieldOff className="size-4 text-warn" aria-hidden />
               )}
-              <span>Browser validation</span>
+              <span>{t("app.browserValidation")}</span>
               <input
                 type="checkbox"
                 className="size-4 accent-brand"
@@ -64,10 +67,12 @@ export default function App() {
                 onChange={(event) => setClientValidation(event.target.checked)}
               />
             </label>
+
+            <LanguageSwitcher />
           </div>
         </div>
 
-        <nav className="mx-auto max-w-7xl overflow-x-auto px-4" aria-label="Main sections">
+        <nav className="mx-auto max-w-7xl overflow-x-auto px-4" aria-label={t("app.mainSections")}>
           <div role="tablist" className="flex gap-1">
             {TABS.map((item) => {
               const active = item.id === tab;
@@ -85,7 +90,7 @@ export default function App() {
                   }`}
                 >
                   {item.icon}
-                  {item.label}
+                  {t(item.label)}
                 </button>
               );
             })}
@@ -111,6 +116,38 @@ export default function App() {
           <ApiInspector active={tab === "inspector"} />
         </TabPanel>
       </main>
+    </div>
+  );
+}
+
+/** English / Français / العربية. The choice is remembered in the browser. */
+function LanguageSwitcher() {
+  const { lang, setLang, t } = useI18n();
+  return (
+    <div role="radiogroup" aria-label={t("app.language")} className="flex items-center gap-1">
+      <Languages className="size-4 text-muted" aria-hidden />
+      <div className="flex rounded-md border border-line-strong p-0.5">
+        {LANGUAGES.map((item) => {
+          const active = item.code === lang;
+          return (
+            <button
+              key={item.code}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              lang={item.code}
+              title={item.name}
+              aria-label={item.name}
+              onClick={() => setLang(item.code)}
+              className={`min-w-9 rounded px-2 py-1 text-[13px] font-semibold transition-colors ${
+                active ? "bg-brand text-white" : "text-muted hover:bg-line/40 hover:text-ink"
+              }`}
+            >
+              {item.short}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

@@ -21,23 +21,29 @@ import type {
   SearchParams,
   TripResult,
 } from "../types";
+import { msg } from "../i18n/core";
+import type { Msg } from "../i18n/core";
 
 const BASE_URL = import.meta.env.VITE_API_URL ?? "/api";
 
 /**
- * Error thrown for every non-2xx answer. `fields` carries the backend's
- * per-field validation messages (HTTP 400), keyed by JSON field name.
+ * Error thrown for every non-2xx answer.
+ *   - detail: what went wrong, as a translatable message (code + params);
+ *   - fields: the per-field validation messages of an HTTP 400, by JSON field name.
+ * Components show them with tm() from useI18n(), in the user's language.
  */
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
-  readonly fields: Record<string, string>;
+  readonly detail: Msg;
+  readonly fields: Record<string, Msg>;
 
-  constructor(status: number, code: string, message: string, fields: Record<string, string> = {}) {
-    super(message);
+  constructor(status: number, code: string, detail: Msg, fields: Record<string, Msg> = {}) {
+    super(detail.text);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.detail = detail;
     this.fields = fields;
   }
 
@@ -47,18 +53,32 @@ export class ApiError extends Error {
   }
 }
 
-/** Text to show for any thrown value. */
-export function errorMessage(error: unknown): string {
+const UNREACHABLE = msg(
+  "network.unreachable",
+  "The backend is not reachable. Start it with `go run .` in the backend folder.",
+);
+
+/** The message to show for any thrown value: the first field error, else the general one. */
+export function errorMessage(error: unknown): Msg {
   if (error instanceof ApiError) {
-    const details = Object.values(error.fields);
-    return details.length > 0 ? details.join(" ") : error.message;
+    const first = Object.values(error.fields)[0];
+    return first ?? error.detail;
   }
-  return error instanceof Error ? error.message : "Unexpected error";
+  const text = error instanceof Error ? error.message : "Unexpected error";
+  return msg("error", text, { error: text });
 }
 
 /** Field errors of a thrown value, or an empty object. */
-export function errorFields(error: unknown): Record<string, string> {
+export function errorFields(error: unknown): Record<string, Msg> {
   return error instanceof ApiError ? error.fields : {};
+}
+
+interface ErrorBody {
+  error?: string;
+  message?: string;
+  detail?: Msg;
+  fields?: Record<string, string>;
+  codes?: Record<string, Msg>;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -69,7 +89,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       headers: init?.body ? { "Content-Type": "application/json" } : undefined,
     });
   } catch {
-    throw new ApiError(0, "network_error", "The backend is not reachable. Start it with `go run .` in the backend folder.");
+    throw new ApiError(0, "network_error", UNREACHABLE);
   }
 
   if (response.status === 204) return undefined as T;
@@ -83,12 +103,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (!response.ok) {
-    const body = (payload ?? {}) as { error?: string; message?: string; fields?: Record<string, string> };
-    const fallback =
-      response.status >= 500 && !body.message
-        ? "The backend is not reachable. Start it with `go run .` in the backend folder."
-        : `Request failed (HTTP ${response.status})`;
-    throw new ApiError(response.status, body.error ?? "error", body.message ?? fallback, body.fields ?? {});
+    const body = (payload ?? {}) as ErrorBody;
+    // No JSON at all from a 5xx means the proxy could not reach the Go server.
+    const detail =
+      body.detail ??
+      (body.message
+        ? msg("error", body.message, { error: body.message })
+        : response.status >= 500
+          ? UNREACHABLE
+          : msg("http.failed", `Request failed (HTTP ${response.status})`, { status: response.status }));
+    // Prefer the translatable "codes"; fall back to the plain English "fields".
+    const fields: Record<string, Msg> = { ...(body.codes ?? {}) };
+    for (const [field, message] of Object.entries(body.fields ?? {})) {
+      if (!(field in fields)) fields[field] = msg("error", message, { error: message });
+    }
+    throw new ApiError(response.status, body.error ?? "error", detail, fields);
   }
   return payload as T;
 }

@@ -1,33 +1,30 @@
-// Small display helpers shared by the pages.
+// Display helpers shared by the pages. Every one of them formats for the
+// current language (en-GB, fr-FR or ar-DZ), so dates, money and distances
+// follow the language switcher.
 
-const DATE_FORMAT = new Intl.DateTimeFormat("en-GB", {
-  weekday: "short",
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  timeZone: "UTC",
-});
+import { getLocale } from "../i18n/core";
 
-const SHORT_DATE_FORMAT = new Intl.DateTimeFormat("en-GB", {
-  weekday: "short",
-  day: "numeric",
-  month: "short",
-  timeZone: "UTC",
-});
+function dateFormat(options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat(getLocale(), { timeZone: "UTC", ...options });
+}
 
-/** "2026-12-10" -> "Thu 10 Dec 2026". Invalid input is returned unchanged. */
+/** "2026-12-10" -> "Thu 10 Dec 2026" / "jeu. 10 déc. 2026" / "الخميس 10 ديسمبر 2026". */
 export function prettyDate(isoDate: string, short = false): string {
   const timestamp = Date.parse(`${isoDate}T00:00:00Z`);
   if (Number.isNaN(timestamp)) return isoDate;
-  return (short ? SHORT_DATE_FORMAT : DATE_FORMAT).format(timestamp);
+  return dateFormat(
+    short
+      ? { weekday: "short", day: "numeric", month: "short" }
+      : { weekday: "short", day: "numeric", month: "short", year: "numeric" },
+  ).format(timestamp);
 }
 
-/** A timestamp from the backend -> "29 Nov, 07:47:13" in the browser's zone. */
+/** A timestamp from the backend -> "29 Nov, 07:47:13" in the browser's time zone. */
 export function prettyDateTime(timestamp: string | null): string {
   if (!timestamp) return "";
   const date = new Date(timestamp);
   if (Number.isNaN(date.getTime())) return timestamp;
-  return date.toLocaleString("en-GB", {
+  return date.toLocaleString(getLocale(), {
     day: "numeric",
     month: "short",
     hour: "2-digit",
@@ -36,31 +33,56 @@ export function prettyDateTime(timestamp: string | null): string {
   });
 }
 
+/** "December 2026" in the current language. */
+export function monthYear(isoDate: string): string {
+  const timestamp = Date.parse(`${isoDate}T00:00:00Z`);
+  if (Number.isNaN(timestamp)) return isoDate;
+  return dateFormat({ month: "long", year: "numeric" }).format(timestamp);
+}
+
+/** "July" in the current language. */
+export function monthName(isoDate: string): string {
+  const timestamp = Date.parse(`${isoDate}T00:00:00Z`);
+  if (Number.isNaN(timestamp)) return isoDate;
+  return dateFormat({ month: "long" }).format(timestamp);
+}
+
 export function money(amount: number): string {
-  return new Intl.NumberFormat("en-GB", { style: "currency", currency: "EUR", maximumFractionDigits: 2 }).format(amount);
+  return new Intl.NumberFormat(getLocale(), { style: "currency", currency: "EUR", maximumFractionDigits: 2 }).format(
+    amount,
+  );
 }
 
-export function distance(meters: number | null): string {
-  if (meters === null) return "n/a";
-  return meters < 1000 ? `${Math.round(meters)} m` : `${(meters / 1000).toFixed(1)} km`;
+export function number(value: number, fractionDigits = 0): string {
+  return new Intl.NumberFormat(getLocale(), { maximumFractionDigits: fractionDigits }).format(value);
 }
 
-export function duration(seconds: number | null): string {
-  if (seconds === null) return "n/a";
+/** 640 -> "640 m", 1520 -> "1.5 km" (units written by Intl in each language). */
+export function distance(meters: number | null): string | null {
+  if (meters === null) return null;
+  if (meters < 1000) {
+    return new Intl.NumberFormat(getLocale(), { style: "unit", unit: "meter", maximumFractionDigits: 0 }).format(meters);
+  }
+  return new Intl.NumberFormat(getLocale(), { style: "unit", unit: "kilometer", maximumFractionDigits: 1 }).format(
+    meters / 1000,
+  );
+}
+
+/** 3900 s -> "1 h 05 min" (units written by Intl in each language). */
+export function duration(seconds: number | null): string | null {
+  if (seconds === null) return null;
   const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} min`;
-  return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")} min`;
+  const unit = (value: number, name: "hour" | "minute") =>
+    new Intl.NumberFormat(getLocale(), { style: "unit", unit: name, unitDisplay: "short" }).format(value);
+  if (minutes < 60) return unit(minutes, "minute");
+  return `${unit(Math.floor(minutes / 60), "hour")} ${unit(minutes % 60, "minute")}`;
 }
 
 export function temperature(value: number | null): string {
-  return value === null ? "n/a" : `${Math.round(value)}°`;
+  return value === null ? "–" : `${number(value)}°`;
 }
 
 /** "2026-11-29T06:25:00+00:00" -> "06:25"; other strings are returned as is. */
 export function clock(timestamp: string): string {
   return timestamp.length >= 16 && timestamp[10] === "T" ? timestamp.slice(11, 16) : timestamp;
-}
-
-export function plural(count: number, singular: string, pluralForm = `${singular}s`): string {
-  return `${count} ${count === 1 ? singular : pluralForm}`;
 }

@@ -10,6 +10,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"travelagency/internal/messages"
 	"travelagency/internal/models"
 	"travelagency/internal/validators"
 )
@@ -90,10 +91,10 @@ func (s *HotelService) Create(in HotelInput) (*models.Hotel, error) {
 	}
 	errs := validators.FieldErrors{}
 	if in.Name == nil {
-		errs.Add("name", "name is required")
+		errs.Add("name", messages.New("hotel.name_required", "name is required"))
 	}
 	if in.DestinationID == nil {
-		errs.Add("destination_id", "destination is required")
+		errs.Add("destination_id", messages.New("hotel.destination_required", "destination is required"))
 	}
 	s.apply(&hotel, in, errs)
 	if errs.HasErrors() {
@@ -138,8 +139,9 @@ func (s *HotelService) Delete(id uint) error {
 		return err
 	}
 	if bookings > 0 {
-		return &ConflictError{Message: fmt.Sprintf(
-			"this hotel is referenced by %d booking(s) (foreign key bookings.hotel_id): delete those bookings first", bookings)}
+		return conflict("hotel.has_bookings", fmt.Sprintf(
+			"this hotel is referenced by %d booking(s) (foreign key bookings.hotel_id): delete those bookings first", bookings),
+			"count", fmt.Sprint(bookings))
 	}
 	return s.db.Delete(&models.Hotel{}, id).Error
 }
@@ -150,9 +152,9 @@ func (s *HotelService) apply(hotel *models.Hotel, in HotelInput, errs validators
 		name := strings.TrimSpace(*in.Name)
 		switch {
 		case name == "":
-			errs.Add("name", "name is required")
+			errs.Add("name", messages.New("hotel.name_required", "name is required"))
 		case len(name) > 200:
-			errs.Add("name", "name is limited to 200 characters")
+			errs.Add("name", messages.New("hotel.name_too_long", "name is limited to 200 characters", "max", "200"))
 		default:
 			hotel.Name = name
 		}
@@ -161,35 +163,35 @@ func (s *HotelService) apply(hotel *models.Hotel, in HotelInput, errs validators
 		var count int64
 		s.db.Model(&models.Destination{}).Where("id = ?", *in.DestinationID).Count(&count)
 		if count == 0 {
-			errs.Add("destination_id", "this destination does not exist: search the city once in Trip Explorer to create it")
+			errs.Add("destination_id", messages.New("hotel.destination_unknown", "this destination does not exist: search the city once in Trip Explorer to create it"))
 		} else {
 			hotel.DestinationID = *in.DestinationID
 		}
 	}
 	if in.Stars != nil {
 		if *in.Stars < 0 || *in.Stars > 5 {
-			errs.Add("stars", "stars must be between 0 (unrated) and 5")
+			errs.Add("stars", messages.New("hotel.stars_range", "stars must be between 0 (unrated) and 5"))
 		} else {
 			hotel.Stars = *in.Stars
 		}
 	}
 	if in.PricePerNight != nil {
 		if *in.PricePerNight < 0 || *in.PricePerNight > 100000 {
-			errs.Add("price_per_night", "price per night must be between 0 and 100000")
+			errs.Add("price_per_night", messages.New("hotel.price_range", "price per night must be between 0 and 100000", "max", "100000"))
 		} else {
 			hotel.PricePerNight = *in.PricePerNight
 		}
 	}
 	if in.Lat != nil {
 		if *in.Lat < -90 || *in.Lat > 90 {
-			errs.Add("lat", "latitude must be between -90 and 90")
+			errs.Add("lat", messages.New("hotel.lat_range", "latitude must be between -90 and 90"))
 		} else {
 			hotel.Lat = *in.Lat
 		}
 	}
 	if in.Lon != nil {
 		if *in.Lon < -180 || *in.Lon > 180 {
-			errs.Add("lon", "longitude must be between -180 and 180")
+			errs.Add("lon", messages.New("hotel.lon_range", "longitude must be between -180 and 180"))
 		} else {
 			hotel.Lon = *in.Lon
 		}
@@ -197,7 +199,7 @@ func (s *HotelService) apply(hotel *models.Hotel, in HotelInput, errs validators
 	if in.Email != nil {
 		email := strings.TrimSpace(*in.Email)
 		if email != "" && !validEmail(email) {
-			errs.Add("email", "this is not a valid e-mail address")
+			errs.Add("email", messages.New("email.invalid", "this is not a valid e-mail address"))
 		} else {
 			hotel.Email = email
 		}
@@ -205,7 +207,7 @@ func (s *HotelService) apply(hotel *models.Hotel, in HotelInput, errs validators
 	if in.Website != nil {
 		website := strings.TrimSpace(*in.Website)
 		if website != "" && !validHTTPURL(website) {
-			errs.Add("website", "website must start with http:// or https://")
+			errs.Add("website", messages.New("url.invalid", "website must start with http:// or https://"))
 		} else {
 			hotel.Website = website
 		}
@@ -213,7 +215,7 @@ func (s *HotelService) apply(hotel *models.Hotel, in HotelInput, errs validators
 	if in.ImageURL != nil {
 		image := strings.TrimSpace(*in.ImageURL)
 		if image != "" && !validHTTPURL(image) {
-			errs.Add("image_url", "image URL must start with http:// or https://")
+			errs.Add("image_url", messages.New("url.invalid", "image URL must start with http:// or https://"))
 		} else {
 			hotel.ImageURL = image
 		}

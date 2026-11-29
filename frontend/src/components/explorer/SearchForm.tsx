@@ -12,21 +12,22 @@ import {
   todayISO,
 } from "../../validation/dateSchemas";
 import { useApp } from "../../state/AppContext";
-import { plural } from "../../lib/format";
+import { msg, useI18n } from "../../i18n";
+import type { Key, Msg } from "../../i18n";
 import { Button, Field, inputClass, invalidClass } from "../ui";
 import { DateField } from "../DatePicker";
 
-const CATEGORIES: { value: ActivityCategory; label: string }[] = [
-  { value: "attraction", label: "Attractions" },
-  { value: "museum", label: "Museums" },
-  { value: "restaurant", label: "Restaurants" },
-  { value: "park", label: "Parks" },
+const CATEGORIES: { value: ActivityCategory; label: Key }[] = [
+  { value: "attraction", label: "category.attraction.plural" },
+  { value: "museum", label: "category.museum.plural" },
+  { value: "restaurant", label: "category.restaurant.plural" },
+  { value: "park", label: "category.park.plural" },
 ];
 
 interface SearchFormProps {
   loading: boolean;
   /** Field errors returned by the backend (HTTP 400). */
-  serverErrors: Record<string, string>;
+  serverErrors: Record<string, Msg>;
   /** Called when the user changes a field: server errors no longer apply. */
   onEdited: () => void;
   onSearch: (params: SearchParams) => void;
@@ -34,6 +35,7 @@ interface SearchFormProps {
 
 export function SearchForm({ loading, serverErrors, onEdited, onSearch }: SearchFormProps) {
   const { clientValidation } = useApp();
+  const { t, tp } = useI18n();
   const today = todayISO();
 
   const [destination, setDestination] = useState("");
@@ -45,18 +47,23 @@ export function SearchForm({ loading, serverErrors, onEdited, onSearch }: Search
   const [refresh, setRefresh] = useState(false);
   const [submitted, setSubmitted] = useState(false);
 
-  // Live validation: the Zod schema runs on every keystroke.
+  // Live validation: the Zod schema runs on every change.
   const dateErrors = useMemo(
     () => (clientValidation ? fieldErrors(staySchema(today), { check_in_date: checkIn, check_out_date: checkOut }) : {}),
     [clientValidation, today, checkIn, checkOut],
   );
 
   const radiusNumber = Number(radius);
-  const localErrors: Record<string, string> = { ...dateErrors };
+  const localErrors: Record<string, Msg> = { ...dateErrors };
   if (clientValidation) {
-    if (submitted && destination.trim() === "") localErrors.destination = "destination is required";
+    if (submitted && destination.trim() === "") {
+      localErrors.destination = msg("destination.required", "destination is required");
+    }
     if (!Number.isInteger(radiusNumber) || radiusNumber < 500 || radiusNumber > 30000) {
-      localErrors.radius = "radius must be a number of metres between 500 and 30000";
+      localErrors.radius = msg("radius.range", "radius must be a number of metres between 500 and 30000", {
+        min: 500,
+        max: 30000,
+      });
     }
   }
   const errors = { ...serverErrors, ...localErrors };
@@ -89,14 +96,14 @@ export function SearchForm({ loading, serverErrors, onEdited, onSearch }: Search
   return (
     <form onSubmit={submit} noValidate className="space-y-4 px-4 py-4">
       <div className="grid gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
-        <Field label="Destination" error={errors.destination} hint="A city name, for example Paris, Algiers or Lisbon.">
+        <Field label={t("field.destination")} error={errors.destination} hint={t("search.destinationHint")}>
           {({ id, describedBy, invalid }) => (
             <input
               id={id}
               type="text"
               value={destination}
               onChange={(event) => edit(setDestination)(event.target.value)}
-              placeholder="City"
+              placeholder={t("search.cityPlaceholder")}
               autoComplete="off"
               aria-invalid={invalid}
               aria-describedby={describedBy}
@@ -105,25 +112,25 @@ export function SearchForm({ loading, serverErrors, onEdited, onSearch }: Search
           )}
         </Field>
         <DateField
-          label="Check-in"
+          label={t("field.check_in_date")}
           value={checkIn}
           onChange={edit(setCheckIn)}
           error={errors.check_in_date}
           {...checkInRange(today)}
         />
         <DateField
-          label="Check-out"
+          label={t("field.check_out_date")}
           value={checkOut}
           onChange={edit(setCheckOut)}
           error={errors.check_out_date}
-          hint={nights !== null && nights > 0 ? plural(nights, "night") : undefined}
+          hint={nights !== null && nights > 0 ? tp("unit.night", nights) : undefined}
           {...checkOutRange(checkIn)}
           highlight={{ from: checkIn, to: checkOut }}
         />
       </div>
 
       <div className="grid gap-4 sm:grid-cols-3">
-        <Field label="Search radius (metres)" error={errors.radius} hint="Around the city centre. Default 5000.">
+        <Field label={t("field.radius")} error={errors.radius} hint={t("search.radiusHint")}>
           {({ id, describedBy, invalid }) => (
             <input
               id={id}
@@ -139,7 +146,7 @@ export function SearchForm({ loading, serverErrors, onEdited, onSearch }: Search
             />
           )}
         </Field>
-        <Field label="Activity category" error={errors.category}>
+        <Field label={t("field.category")} error={errors.category}>
           {({ id }) => (
             <select
               id={id}
@@ -149,13 +156,13 @@ export function SearchForm({ loading, serverErrors, onEdited, onSearch }: Search
             >
               {CATEGORIES.map((item) => (
                 <option key={item.value} value={item.value}>
-                  {item.label}
+                  {t(item.label)}
                 </option>
               ))}
             </select>
           )}
         </Field>
-        <Field label="Hotel rating" error={errors.min_stars} hint="Many hotels have no rating in OpenStreetMap.">
+        <Field label={t("field.min_stars")} error={errors.min_stars} hint={t("search.ratingHint")}>
           {({ id }) => (
             <select
               id={id}
@@ -163,10 +170,10 @@ export function SearchForm({ loading, serverErrors, onEdited, onSearch }: Search
               onChange={(event) => edit(setMinStars)(Number(event.target.value))}
               className={inputClass}
             >
-              <option value={0}>Any rating</option>
+              <option value={0}>{t("search.anyRating")}</option>
               {[1, 2, 3, 4, 5].map((stars) => (
                 <option key={stars} value={stars}>
-                  {stars === 5 ? "5 stars" : `${stars} ${stars === 1 ? "star" : "stars"} or more`}
+                  {stars === 5 ? tp("unit.star", 5) : tp("search.starsOrMore", stars)}
                 </option>
               ))}
             </select>
@@ -182,10 +189,10 @@ export function SearchForm({ loading, serverErrors, onEdited, onSearch }: Search
             checked={refresh}
             onChange={(event) => setRefresh(event.target.checked)}
           />
-          Bypass the SQLite cache and call the APIs again
+          {t("search.bypassCache")}
         </label>
         <Button type="submit" variant="primary" loading={loading} icon={<Search className="size-4" aria-hidden />}>
-          Search trip
+          {t("search.submit")}
         </Button>
       </div>
     </form>

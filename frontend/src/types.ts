@@ -1,5 +1,10 @@
 // Shapes of the JSON exchanged with the Go backend. Field names are the
 // backend's (snake_case), so a payload can be read next to the Go structs.
+// User-facing texts arrive as Msg (code + params + English text) and are
+// translated with tm() from useI18n().
+
+import type { Msg } from "./i18n/core";
+
 
 export interface Destination {
   id: number;
@@ -121,7 +126,7 @@ export interface TripResult {
   activities: ActivityView[];
   events: ActivityView[];
   cache: { destination: boolean; hotels: boolean; activities: boolean; events: boolean };
-  notices: string[];
+  notices: Msg[];
 }
 
 export interface SearchParams {
@@ -144,21 +149,21 @@ export interface RouteLeg {
   duration_s: number | null;
   source: "geoapify" | "straight_line" | "";
   approximated: boolean;
-  error: string;
+  error: Msg | null;
 }
 
 export interface RouteResult {
   hotel: Hotel;
   mode: RouteMode;
   legs: RouteLeg[];
-  notice: string;
+  notice: Msg | null;
 }
 
 export interface EnrichResult {
   hotel: Hotel;
   cached: boolean;
-  steps: string[];
-  notice: string;
+  steps: Msg[];
+  notice: Msg | null;
 }
 
 export interface BookingActivity {
@@ -268,7 +273,7 @@ export interface FlightInfo {
 
 export interface FlightStatusResult {
   provider: "aviationstack" | "opensky";
-  notice: string;
+  notices: Msg[];
   flights: FlightInfo[];
 }
 
@@ -286,7 +291,7 @@ export interface FlightOffer {
 
 export interface FlightSearchResult {
   provider: string;
-  notice: string;
+  notices: Msg[];
   outbound: FlightOffer[];
   return: FlightOffer[];
 }

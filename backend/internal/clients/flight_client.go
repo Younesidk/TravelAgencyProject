@@ -27,6 +27,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"travelagency/internal/messages"
 )
 
 const (
@@ -105,9 +107,9 @@ type FlightInfo struct {
 
 // FlightStatusResult is the answer to a status lookup.
 type FlightStatusResult struct {
-	Provider string       `json:"provider"` // aviationstack | opensky
-	Notice   string       `json:"notice"`
-	Flights  []FlightInfo `json:"flights"`
+	Provider string             `json:"provider"` // aviationstack | opensky
+	Notices  []messages.Message `json:"notices"`
+	Flights  []FlightInfo       `json:"flights"`
 }
 
 // FlightOffer is one flight found by a route search.
@@ -125,10 +127,10 @@ type FlightOffer struct {
 
 // FlightSearchResult is the answer to a route search.
 type FlightSearchResult struct {
-	Provider string        `json:"provider"`
-	Notice   string        `json:"notice"`
-	Outbound []FlightOffer `json:"outbound"`
-	Return   []FlightOffer `json:"return"`
+	Provider string             `json:"provider"`
+	Notices  []messages.Message `json:"notices"`
+	Outbound []FlightOffer      `json:"outbound"`
+	Return   []FlightOffer      `json:"return"`
 }
 
 // FlightClient talks to AviationStack and OpenSky Network.
@@ -162,7 +164,7 @@ func (c *FlightClient) missingKey() error {
 func NormalizeFlightNumber(raw string) (string, error) {
 	fn := strings.ToUpper(strings.NewReplacer(" ", "", "-", "").Replace(strings.TrimSpace(raw)))
 	if !icaoFlightPattern.MatchString(fn) && !iataFlightPattern.MatchString(fn) {
-		return "", fmt.Errorf("%q is not a flight number (examples: AF1234, AH1001, BAW123)", raw)
+		return "", messages.New("flight.number_invalid", fmt.Sprintf("%q is not a flight number (examples: AF1234, AH1001, BAW123)", raw), "value", raw)
 	}
 	return fn, nil
 }
@@ -171,7 +173,7 @@ func NormalizeFlightNumber(raw string) (string, error) {
 func NormalizeAirport(raw string) (string, error) {
 	code := strings.ToUpper(strings.TrimSpace(raw))
 	if !iataAirportPattern.MatchString(code) {
-		return "", fmt.Errorf("%q is not an IATA airport code (3 letters, for example ALG, CDG, JFK)", raw)
+		return "", messages.New("airport.invalid", fmt.Sprintf("%q is not an IATA airport code (3 letters, for example ALG, CDG, JFK)", raw), "value", raw)
 	}
 	return code, nil
 }
@@ -321,7 +323,9 @@ func (c *FlightClient) StatusByFlightNumber(ctx context.Context, flightNumber st
 		return nil, err
 	}
 
-	fallbackReason := "AVIATIONSTACK_API_KEY is not set"
+	// Why OpenSky is used, if it is: no key, or AviationStack failed.
+	fallback := messages.New("flight.opensky_no_key",
+		"Live position from OpenSky Network (AVIATIONSTACK_API_KEY is not set). OpenSky tracks aircraft in the air and has no schedule, gate or delay data.")
 	if c.Configured() {
 		q := url.Values{}
 		q.Set("limit", "10")
@@ -335,25 +339,29 @@ func (c *FlightClient) StatusByFlightNumber(ctx context.Context, flightNumber st
 		var payload aviationFlightsResponse
 		err := c.aviationGet(ctx, "/flights", q, fmt.Sprintf("%s=%s limit=10", filter, fn), &payload)
 		if err == nil {
-			result := &FlightStatusResult{Provider: "aviationstack", Flights: make([]FlightInfo, 0, len(payload.Data))}
+			result := &FlightStatusResult{Provider: "aviationstack", Flights: make([]FlightInfo, 0, len(payload.Data)), Notices: []messages.Message{}}
 			for _, f := range payload.Data {
 				result.Flights = append(result.Flights, f.toInfo())
 			}
 			if len(result.Flights) == 0 {
-				result.Notice = fmt.Sprintf("AviationStack has no flight %s scheduled today.", fn)
+				result.Notices = append(result.Notices, messages.New("flight.none_today",
+					fmt.Sprintf("AviationStack has no flight %s scheduled today.", fn), "flight", fn))
 			}
 			return result, nil
 		}
-		fallbackReason = err.Error()
+		fallback = messages.New("flight.opensky_after_error",
+			fmt.Sprintf("Live position from OpenSky Network (%s). OpenSky tracks aircraft in the air and has no schedule, gate or delay data.", err.Error()),
+			"error", err.Error())
 	}
 
 	result, errSky := c.openSkyStatus(ctx, fn)
 	if errSky != nil {
-		return nil, fmt.Errorf("%s; OpenSky fallback: %v", fallbackReason, errSky)
+		if c.Configured() {
+			return nil, fmt.Errorf("%s; OpenSky fallback: %w", fallback.Params["error"], errSky)
+		}
+		return nil, errSky
 	}
-	result.Notice = strings.TrimSpace(fmt.Sprintf(
-		"Live position from OpenSky Network (%s). OpenSky tracks aircraft in the air and has no schedule, gate or delay data. %s",
-		fallbackReason, result.Notice))
+	result.Notices = append([]messages.Message{fallback}, result.Notices...)
 	return result, nil
 }
 
@@ -378,7 +386,7 @@ func (c *FlightClient) StatusByAirport(ctx context.Context, airport, direction s
 		return nil, err
 	}
 
-	result := &FlightStatusResult{Provider: "aviationstack", Flights: make([]FlightInfo, 0, len(payload.Data))}
+	result := &FlightStatusResult{Provider: "aviationstack", Flights: make([]FlightInfo, 0, len(payload.Data)), Notices: []messages.Message{}}
 	for _, f := range payload.Data {
 		if f.isCodeshare() {
 			continue // the operating flight is already in the list
@@ -386,7 +394,9 @@ func (c *FlightClient) StatusByAirport(ctx context.Context, airport, direction s
 		result.Flights = append(result.Flights, f.toInfo())
 	}
 	if len(result.Flights) == 0 {
-		result.Notice = fmt.Sprintf("AviationStack lists no %s flights for %s right now.", direction, code)
+		result.Notices = append(result.Notices, messages.New("flight.board_empty",
+			fmt.Sprintf("AviationStack lists no %s flights for %s right now.", direction, code),
+			"direction", direction, "airport", code))
 	}
 	return result, nil
 }
@@ -417,8 +427,8 @@ func callsignFor(fn string) (callsign, airline string, err error) {
 	}
 	entry, ok := airlineICAO[m[1]]
 	if !ok {
-		return "", "", fmt.Errorf("airline code %s is not in the built-in IATA-to-ICAO table: "+
-			"enter the ICAO callsign instead (for example AFR1234), or set AVIATIONSTACK_API_KEY", m[1])
+		return "", "", messages.New("flight.airline_unknown", fmt.Sprintf("airline code %s is not in the built-in IATA-to-ICAO table: "+
+			"enter the ICAO callsign instead (for example AFR1234), or set AVIATIONSTACK_API_KEY", m[1]), "airline", m[1])
 	}
 	return entry[0] + m[2], entry[1], nil
 }
@@ -449,7 +459,7 @@ func (c *FlightClient) openSkyStatus(ctx context.Context, fn string) (*FlightSta
 		return nil, fmt.Errorf("OpenSky: unexpected response format: %w", err)
 	}
 
-	result := &FlightStatusResult{Provider: "opensky", Flights: []FlightInfo{}}
+	result := &FlightStatusResult{Provider: "opensky", Flights: []FlightInfo{}, Notices: []messages.Message{}}
 	for _, s := range payload.States {
 		// State vector layout: 0 icao24, 1 callsign, 2 origin_country,
 		// 4 last_contact, 5 longitude, 6 latitude, 7 baro_altitude,
@@ -481,7 +491,9 @@ func (c *FlightClient) openSkyStatus(ctx context.Context, fn string) (*FlightSta
 		})
 	}
 	if len(result.Flights) == 0 {
-		result.Notice = fmt.Sprintf("No aircraft is currently broadcasting the callsign %s: the flight is not in the air right now, or it flies under another callsign.", callsign)
+		result.Notices = append(result.Notices, messages.New("flight.no_aircraft",
+			fmt.Sprintf("No aircraft is currently broadcasting the callsign %s: the flight is not in the air right now, or it flies under another callsign.", callsign),
+			"callsign", callsign))
 	}
 	return result, nil
 }
@@ -513,41 +525,39 @@ func (c *FlightClient) SearchFlights(ctx context.Context, origin, destination, d
 		return nil, fmt.Errorf("destination: %w", err)
 	}
 	if from == to {
-		return nil, errors.New("origin and destination must be different airports")
+		return nil, messages.New("airport.same", "origin and destination must be different airports")
 	}
 	if !c.Configured() {
 		return nil, c.missingKey()
 	}
 
-	result := &FlightSearchResult{Provider: "aviationstack", Outbound: []FlightOffer{}, Return: []FlightOffer{}}
-	var notices []string
+	result := &FlightSearchResult{Provider: "aviationstack", Outbound: []FlightOffer{}, Return: []FlightOffer{}, Notices: []messages.Message{}}
 
 	outbound, notice, err := c.searchLeg(ctx, from, to, departureDate, today)
 	if err != nil {
 		return nil, err
 	}
 	result.Outbound = outbound
-	notices = appendNotice(notices, notice)
+	result.Notices = appendNotice(result.Notices, notice)
 
 	if returnDate != "" {
 		back, notice, err := c.searchLeg(ctx, to, from, returnDate, today)
 		if err != nil {
-			notices = appendNotice(notices, "Return flights could not be loaded: "+err.Error())
+			failed := messages.New("flight.return_failed", "Return flights could not be loaded: "+err.Error(), "error", err.Error())
+			result.Notices = appendNotice(result.Notices, &failed)
 		} else {
 			result.Return = back
-			notices = appendNotice(notices, notice)
+			result.Notices = appendNotice(result.Notices, notice)
 		}
 	}
-
-	result.Notice = strings.Join(notices, " ")
 	return result, nil
 }
 
 // searchLeg finds flights for one direction on one date.
-func (c *FlightClient) searchLeg(ctx context.Context, from, to, date string, today time.Time) ([]FlightOffer, string, error) {
+func (c *FlightClient) searchLeg(ctx context.Context, from, to, date string, today time.Time) ([]FlightOffer, *messages.Message, error) {
 	day, err := time.ParseInLocation(isoDate, date, time.UTC)
 	if err != nil {
-		return nil, "", fmt.Errorf("invalid date %q", date)
+		return nil, nil, fmt.Errorf("invalid date %q", date)
 	}
 
 	// AviationStack publishes future schedules only for dates more than
@@ -555,26 +565,29 @@ func (c *FlightClient) searchLeg(ctx context.Context, from, to, date string, tod
 	if day.After(today.AddDate(0, 0, 7)) {
 		offers, err := c.futureSchedule(ctx, from, to, date)
 		if err == nil {
-			return offers, "", nil
+			return offers, nil, nil
 		}
 		offers, errToday := c.todaysRoute(ctx, from, to, date)
 		if errToday != nil {
-			return nil, "", errToday
+			return nil, nil, errToday
 		}
-		return offers, fmt.Sprintf("%s to %s: the schedule for %s is not available on this AviationStack plan (%v). "+
-			"Showing the flights operating this route today; airlines usually keep the same flight numbers.", from, to, date, err), nil
+		notice := messages.New("flight.future_unavailable", fmt.Sprintf("%s to %s: the schedule for %s is not available on this AviationStack plan (%v). "+
+			"Showing the flights operating this route today; airlines usually keep the same flight numbers.", from, to, date, err),
+			"from", from, "to", to, "date", date, "error", err.Error())
+		return offers, &notice, nil
 	}
 
 	offers, err := c.todaysRoute(ctx, from, to, date)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, err
 	}
-	notice := ""
-	if !day.Equal(today) {
-		notice = fmt.Sprintf("%s to %s: AviationStack publishes schedules for today and for dates more than 7 days ahead. "+
-			"Showing the flights operating this route today as a reference for %s.", from, to, date)
+	if day.Equal(today) {
+		return offers, nil, nil
 	}
-	return offers, notice, nil
+	notice := messages.New("flight.showing_today", fmt.Sprintf("%s to %s: AviationStack publishes schedules for today and for dates more than 7 days ahead. "+
+		"Showing the flights operating this route today as a reference for %s.", from, to, date),
+		"from", from, "to", to, "date", date)
+	return offers, &notice, nil
 }
 
 // todaysRoute lists the flights operating a route today.
@@ -693,9 +706,9 @@ func titleCase(s string) string {
 	return strings.Join(words, " ")
 }
 
-func appendNotice(notices []string, notice string) []string {
-	if notice != "" {
-		return append(notices, notice)
+func appendNotice(notices []messages.Message, notice *messages.Message) []messages.Message {
+	if notice != nil {
+		return append(notices, *notice)
 	}
 	return notices
 }

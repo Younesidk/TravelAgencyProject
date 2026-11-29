@@ -154,7 +154,7 @@ func doRequest(ctx context.Context, hc *http.Client, req *http.Request, rec Reco
 		body, err = io.ReadAll(io.LimitReader(resp.Body, limit))
 		resp.Body.Close()
 		if err == nil && status >= 400 {
-			err = &HTTPStatusError{API: spec.api, Status: status, Body: snippet(body, 200)}
+			err = &HTTPStatusError{API: spec.api, Status: status, Body: errorBody(body)}
 		}
 	}
 	if err != nil {
@@ -213,6 +213,17 @@ func isTimeout(err error) bool {
 	}
 	var netErr net.Error
 	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+// errorBody keeps the start of an error answer for the message, unless it is
+// an HTML page (a proxy's "504 Gateway Time-out" page, for example): its
+// markup would only clutter the message shown to the user.
+func errorBody(body []byte) string {
+	text := strings.TrimSpace(string(body))
+	if strings.HasPrefix(text, "<") {
+		return ""
+	}
+	return snippet(body, 200)
 }
 
 func snippet(body []byte, max int) string {

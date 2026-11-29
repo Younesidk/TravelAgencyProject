@@ -3,6 +3,8 @@ package validators
 import (
 	"testing"
 	"time"
+
+	"travelagency/internal/messages"
 )
 
 // A fixed "today" keeps the tests independent of the day they run on.
@@ -211,19 +213,61 @@ func TestValidateFlightAgainstStay(t *testing.T) {
 	if errs := ValidateFlightAgainstStay(date("2026-12-09"), nil, checkIn, checkOut); errs.HasErrors() {
 		t.Fatalf("flying the day before check-in should be accepted: %v", errs)
 	}
-	if errs := ValidateFlightAgainstStay(date("2026-12-11"), nil, checkIn, checkOut); errs["flight_departure_date"] == "" {
+	if errs := ValidateFlightAgainstStay(date("2026-12-11"), nil, checkIn, checkOut); errs["flight_departure_date"].Code == "" {
 		t.Fatal("an outbound flight after check-in must be rejected")
 	}
-	if errs := ValidateFlightAgainstStay(nil, date("2026-12-14"), checkIn, checkOut); errs["flight_return_date"] == "" {
+	if errs := ValidateFlightAgainstStay(nil, date("2026-12-14"), checkIn, checkOut); errs["flight_return_date"].Code == "" {
 		t.Fatal("a return flight before check-out must be rejected")
 	}
 }
 
 func TestFieldErrorsKeepsFirstMessage(t *testing.T) {
 	errs := FieldErrors{}
-	errs.Add("check_in_date", "first")
-	errs.Add("check_in_date", "second")
-	if errs["check_in_date"] != "first" {
-		t.Fatalf("Add should keep the first message, got %q", errs["check_in_date"])
+	errs.Add("check_in_date", messages.New("first", "first"))
+	errs.Add("check_in_date", messages.New("second", "second"))
+	if errs["check_in_date"].Code != "first" {
+		t.Fatalf("Add should keep the first message, got %q", errs["check_in_date"].Code)
 	}
 }
+
+// The frontend translates errors by code: each rule must keep its code and
+// send the values the translated sentence needs.
+func TestErrorCodesAndParams(t *testing.T) {
+	cases := []struct {
+		name      string
+		errs      FieldErrors
+		field     string
+		code      string
+		wantParam string
+	}{
+		{"impossible date", second(ValidateStay("2026-02-30", "2026-03-02", today)), "check_in_date", "date.invalid", "value"},
+		{"malformed date", second(ValidateStay("30/12/2026", "2027-01-02", today)), "check_in_date", "date.format", "value"},
+		{"missing date", second(ValidateStay("", "2027-01-02", today)), "check_in_date", "date.required", ""},
+		{"past check-in", second(ValidateStay("2026-11-01", "2026-12-02", today)), "check_in_date", "checkin.past", "today"},
+		{"too far ahead", second(ValidateStay("2029-01-01", "2029-01-02", today)), "check_in_date", "checkin.too_far", "latest"},
+		{"same day", second(ValidateStay("2026-12-10", "2026-12-10", today)), "check_out_date", "checkout.same_day", ""},
+		{"reversed", second(ValidateStay("2026-12-10", "2026-12-08", today)), "check_out_date", "checkout.before_checkin", "check_in"},
+		{"too long", second(ValidateStay("2026-12-01", "2027-03-02", today)), "check_out_date", "checkout.too_long", "nights"},
+		{"activity outside", ValidateActivitySchedule("2026-12-20", "", mustDate(t, "2026-12-10"), mustDate(t, "2026-12-15")), "scheduled_date", "activity.outside_stay", "from"},
+		{"bad time", ValidateActivitySchedule("2026-12-12", "25:00", mustDate(t, "2026-12-10"), mustDate(t, "2026-12-15")), "scheduled_time", "time.invalid", "value"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := tc.errs[tc.field]
+			if !ok {
+				t.Fatalf("no error on %q: %v", tc.field, tc.errs)
+			}
+			if got.Code != tc.code {
+				t.Fatalf("code = %q, want %q", got.Code, tc.code)
+			}
+			if got.Text == "" {
+				t.Fatal("the English text must not be empty")
+			}
+			if tc.wantParam != "" && got.Params[tc.wantParam] == "" {
+				t.Fatalf("param %q missing in %v", tc.wantParam, got.Params)
+			}
+		})
+	}
+}
+
+func second(_ time.Time, _ time.Time, errs FieldErrors) FieldErrors { return errs }

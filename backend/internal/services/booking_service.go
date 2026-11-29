@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 
 	"travelagency/internal/clients"
+	"travelagency/internal/messages"
 	"travelagency/internal/models"
 	"travelagency/internal/validators"
 )
@@ -119,26 +120,28 @@ func (s *BookingService) Create(in BookingInput, today time.Time) (*models.Booki
 
 	var hotel models.Hotel
 	if in.HotelID == 0 {
-		errs.Add("hotel_id", "a hotel is required")
+		errs.Add("hotel_id", messages.New("hotel.required", "a hotel is required"))
 	} else if err := s.db.First(&hotel, in.HotelID).Error; err != nil {
-		errs.Add("hotel_id", fmt.Sprintf("hotel %d does not exist in the database", in.HotelID))
+		errs.Add("hotel_id", messages.New("hotel.not_found", fmt.Sprintf("hotel %d does not exist in the database", in.HotelID), "id", fmt.Sprint(in.HotelID)))
 	}
 	booking.DestinationID = hotel.DestinationID
 
 	checkIn, checkOut := s.validateCore(&booking, today, errs)
 
 	// Activities can only be checked against the stay once the stay is valid.
-	stayIsValid := errs["check_in_date"] == "" && errs["check_out_date"] == ""
+	stayIsValid := errs["check_in_date"].Code == "" && errs["check_out_date"].Code == ""
 	for i, a := range in.Activities {
 		field := fmt.Sprintf("activities[%d]", i)
 		activity, err := s.findActivity(a.ActivityID, hotel.DestinationID)
 		if err != nil {
-			errs.Add(field+".activity_id", err.Error())
+			errs.Add(field+".activity_id", messages.From(err))
 			continue
 		}
 		if stayIsValid {
 			for key, msg := range validators.ValidateActivitySchedule(a.ScheduledDate, a.ScheduledTime, checkIn, checkOut) {
-				errs.Add(field+"."+key, fmt.Sprintf("%s: %s", activity.Name, msg))
+				named := msg.With("activity", activity.Name)
+				named.Text = activity.Name + ": " + msg.Text
+				errs.Add(field+"."+key, named)
 			}
 		}
 		booking.Activities = append(booking.Activities, models.BookingActivity{
@@ -169,7 +172,7 @@ func (s *BookingService) Update(id uint, in BookingUpdateInput, today time.Time)
 		return nil, err
 	}
 	if booking.Status == models.BookingCancelled {
-		return nil, &ConflictError{Message: "a cancelled booking cannot be modified"}
+		return nil, conflict("booking.cancelled", "a cancelled booking cannot be modified")
 	}
 
 	setString(&booking.CustomerName, in.CustomerName)
@@ -189,11 +192,11 @@ func (s *BookingService) Update(id uint, in BookingUpdateInput, today time.Time)
 	errs := validators.FieldErrors{}
 	checkIn, checkOut := s.validateCore(booking, today, errs)
 
-	if errs["check_in_date"] == "" && errs["check_out_date"] == "" {
+	if errs["check_in_date"].Code == "" && errs["check_out_date"].Code == "" {
 		// Re-validation of attached activities against the new range.
 		var outside []string
 		for _, a := range booking.Activities {
-			if actErrs := validators.ValidateActivitySchedule(a.ScheduledDate, a.ScheduledTime, checkIn, checkOut); actErrs["scheduled_date"] != "" {
+			if actErrs := validators.ValidateActivitySchedule(a.ScheduledDate, a.ScheduledTime, checkIn, checkOut); actErrs["scheduled_date"].Code != "" {
 				name := fmt.Sprintf("activity #%d", a.ActivityID)
 				if a.Activity != nil {
 					name = a.Activity.Name
@@ -202,9 +205,11 @@ func (s *BookingService) Update(id uint, in BookingUpdateInput, today time.Time)
 			}
 		}
 		if len(outside) > 0 {
-			errs.Add("activities", fmt.Sprintf(
+			errs.Add("activities", messages.New("activities.outside_new_dates", fmt.Sprintf(
 				"the new dates %s to %s leave %d scheduled activity(ies) outside the stay: %s. Move or remove them first.",
-				booking.CheckInDate, booking.CheckOutDate, len(outside), strings.Join(outside, "; ")))
+				booking.CheckInDate, booking.CheckOutDate, len(outside), strings.Join(outside, "; ")),
+				"from", booking.CheckInDate, "to", booking.CheckOutDate,
+				"count", fmt.Sprint(len(outside)), "list", strings.Join(outside, "; ")))
 		}
 	}
 
@@ -267,12 +272,12 @@ func (s *BookingService) AddActivity(bookingID uint, in BookingActivityInput) (*
 		return nil, err
 	}
 	if booking.Status == models.BookingCancelled {
-		return nil, &ConflictError{Message: "a cancelled booking cannot be modified"}
+		return nil, conflict("booking.cancelled", "a cancelled booking cannot be modified")
 	}
 
 	errs := validators.FieldErrors{}
 	if _, err := s.findActivity(in.ActivityID, booking.DestinationID); err != nil {
-		errs.Add("activity_id", err.Error())
+		errs.Add("activity_id", messages.From(err))
 	}
 	// The stored dates were validated when the booking was written.
 	checkIn, errIn := validators.ParseDate(booking.CheckInDate)
@@ -314,15 +319,15 @@ func (s *BookingService) RemoveActivity(bookingID, bookingActivityID uint) (*mod
 // booking and normalises the flight codes. It returns the parsed stay dates.
 func (s *BookingService) validateCore(b *models.Booking, today time.Time, errs validators.FieldErrors) (checkIn, checkOut time.Time) {
 	if b.CustomerName == "" {
-		errs.Add("customer_name", "customer name is required")
+		errs.Add("customer_name", messages.New("customer.name_required", "customer name is required"))
 	} else if len(b.CustomerName) > 160 {
-		errs.Add("customer_name", "customer name is limited to 160 characters")
+		errs.Add("customer_name", messages.New("customer.name_too_long", "customer name is limited to 160 characters", "max", "160"))
 	}
 	if !validEmail(b.CustomerEmail) {
-		errs.Add("customer_email", "a valid customer e-mail is required")
+		errs.Add("customer_email", messages.New("customer.email_invalid", "a valid customer e-mail is required"))
 	}
 	if b.Guests < 1 || b.Guests > maxGuests {
-		errs.Add("guests", fmt.Sprintf("guests must be between 1 and %d", maxGuests))
+		errs.Add("guests", messages.New("guests.range", fmt.Sprintf("guests must be between 1 and %d", maxGuests), "max", fmt.Sprint(maxGuests)))
 	}
 
 	checkIn, checkOut, stayErrs := validators.ValidateStay(b.CheckInDate, b.CheckOutDate, today)
@@ -340,7 +345,7 @@ func (s *BookingService) validateCore(b *models.Booking, today time.Time, errs v
 		errs.Merge(validators.ValidateFlightAgainstStay(dep, ret, checkIn, checkOut))
 	}
 	if b.ReturnFlightNumber != "" && b.FlightReturnDate == "" {
-		errs.Add("flight_return_date", "a return flight needs a return date")
+		errs.Add("flight_return_date", messages.New("flight.return_needs_date", "a return flight needs a return date"))
 	}
 	return checkIn, checkOut
 }
@@ -350,10 +355,10 @@ func (s *BookingService) validateCore(b *models.Booking, today time.Time, errs v
 func (s *BookingService) findActivity(activityID, destinationID uint) (*models.Activity, error) {
 	var activity models.Activity
 	if err := s.db.First(&activity, activityID).Error; err != nil {
-		return nil, fmt.Errorf("activity %d does not exist in the database", activityID)
+		return nil, messages.New("activity.not_found", fmt.Sprintf("activity %d does not exist in the database", activityID), "id", fmt.Sprint(activityID))
 	}
 	if destinationID != 0 && activity.DestinationID != destinationID {
-		return nil, fmt.Errorf("%q is not in the destination of this booking", activity.Name)
+		return nil, messages.New("activity.wrong_destination", fmt.Sprintf("%q is not in the destination of this booking", activity.Name), "name", activity.Name)
 	}
 	return &activity, nil
 }
@@ -370,7 +375,7 @@ func normalizeFlightField(value, field string, errs validators.FieldErrors) stri
 	}
 	fn, err := clients.NormalizeFlightNumber(value)
 	if err != nil {
-		errs.Add(field, err.Error())
+		errs.Add(field, messages.From(err))
 		return value
 	}
 	return fn
@@ -382,7 +387,7 @@ func normalizeAirportField(value, field string, errs validators.FieldErrors) str
 	}
 	code, err := clients.NormalizeAirport(value)
 	if err != nil {
-		errs.Add(field, err.Error())
+		errs.Add(field, messages.From(err))
 		return value
 	}
 	return code

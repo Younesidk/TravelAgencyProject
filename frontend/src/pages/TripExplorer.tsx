@@ -2,7 +2,10 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { BedDouble, Database, Landmark, MapPin, RadioTower } from "lucide-react";
 import type { ActivityView, HotelView, SearchParams, TripResult } from "../types";
 import { api, errorFields, errorMessage } from "../services/api";
-import { plural } from "../lib/format";
+import { useI18n } from "../i18n";
+import type { Msg } from "../i18n";
+import { translateFieldName } from "../i18n/core";
+import { number } from "../lib/format";
 import { Badge, Card, EmptyState, Notice, SectionHeader, Spinner } from "../components/ui";
 import { SearchForm } from "../components/explorer/SearchForm";
 import { LocalTimeCard } from "../components/explorer/LocalTimeCard";
@@ -15,11 +18,12 @@ import { sortPlan } from "../components/explorer/plan";
 import type { PlanItem } from "../components/explorer/plan";
 
 export default function TripExplorer() {
+  const { t, tp, tm } = useI18n();
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<TripResult | null>(null);
   const [params, setParams] = useState<SearchParams | null>(null);
-  const [error, setError] = useState("");
-  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
+  const [error, setError] = useState<Msg | null>(null);
+  const [serverErrors, setServerErrors] = useState<Record<string, Msg>>({});
 
   const [plan, setPlan] = useState<PlanItem[]>([]);
   const [listTab, setListTab] = useState<"activities" | "events">("activities");
@@ -32,7 +36,7 @@ export default function TripExplorer() {
   const search = useCallback(async (next: SearchParams) => {
     const sequence = ++searchSequence.current;
     setLoading(true);
-    setError("");
+    setError(null);
     setServerErrors({});
     try {
       const response = await api.searchTrip(next);
@@ -47,7 +51,7 @@ export default function TripExplorer() {
       const fields = errorFields(caught);
       setServerErrors(fields);
       // Field errors are shown under their inputs; anything else goes in a banner.
-      setError(Object.keys(fields).length === 0 ? errorMessage(caught) : "");
+      setError(Object.keys(fields).length === 0 ? errorMessage(caught) : null);
     } finally {
       if (sequence === searchSequence.current) setLoading(false);
     }
@@ -90,19 +94,18 @@ export default function TripExplorer() {
     <div className="space-y-5">
       <Card>
         <SectionHeader
-          title="Plan a trip"
+          title={t("search.title")}
           icon={<MapPin className="size-5 text-brand" aria-hidden />}
-          description="One search geocodes the city, then loads its time, weather, hotels, activities and events."
+          description={t("search.description")}
         />
         <SearchForm loading={loading} serverErrors={serverErrors} onEdited={clearServerErrors} onSearch={search} />
         {Object.keys(serverErrors).length > 0 && (
           <div className="px-4 pb-4">
             <Notice tone="danger">
-              The server rejected this search with HTTP 400 (backend/internal/validators/date_validator.go). The reasons
-              are shown under the fields.
+              {t("search.serverRejected")}
               {unknownServerErrors.map(([field, message]) => (
                 <span key={field} className="block">
-                  <span className="font-mono text-xs">{field}</span> {message}
+                  <span className="font-medium">{translateFieldName(field)}</span> {tm(message)}
                 </span>
               ))}
             </Notice>
@@ -112,17 +115,13 @@ export default function TripExplorer() {
 
       {loading && (
         <Card className="p-4">
-          <Spinner label="Calling the APIs. A city searched for the first time can take 10 to 30 seconds while OpenStreetMap answers; the next search is served from SQLite." />
+          <Spinner label={t("search.loading")} />
         </Card>
       )}
 
-      {error && <Notice tone="danger">{error}</Notice>}
+      {error && <Notice tone="danger">{tm(error)}</Notice>}
 
-      {!result && !loading && !error && (
-        <EmptyState title="Search a destination to start">
-          Results are stored in SQLite as they arrive. The API Inspector tab shows every call this page triggers.
-        </EmptyState>
-      )}
+      {!result && !loading && !error && <EmptyState title={t("search.emptyTitle")}>{t("search.emptyText")}</EmptyState>}
 
       {result && params && (
         <>
@@ -132,30 +131,37 @@ export default function TripExplorer() {
                 <h2 className="text-xl font-semibold">
                   {result.destination.name}
                   {result.destination.country && (
-                    <span className="font-sans text-base font-normal text-muted">, {result.destination.country}</span>
+                    <span className="font-sans text-base font-normal text-muted">
+                      {t("common.separator")}
+                      {result.destination.country}
+                    </span>
                   )}
                 </h2>
-                <p className="font-mono text-xs text-muted">
-                  destination #{result.destination.id} · {result.destination.lat.toFixed(4)},{" "}
-                  {result.destination.lon.toFixed(4)} · geocoded by {result.destination.source_api}
+                <p className="text-xs text-muted">
+                  {t("search.destinationMeta", {
+                    id: result.destination.id,
+                    lat: result.destination.lat.toFixed(4),
+                    lon: result.destination.lon.toFixed(4),
+                    source: result.destination.source_api,
+                  })}
                 </p>
               </div>
               <dl className="flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
-                <CacheFlag label="City" cached={result.cache.destination} />
-                <CacheFlag label="Hotels" cached={result.cache.hotels} />
-                <CacheFlag label="Activities" cached={result.cache.activities} />
+                <CacheFlag label={t("cache.city")} cached={result.cache.destination} />
+                <CacheFlag label={t("cache.hotels")} cached={result.cache.hotels} />
+                <CacheFlag label={t("cache.activities")} cached={result.cache.activities} />
                 {/* Without a Tavily key no events call happens at all, so there is nothing to flag. */}
                 {(result.events.length > 0 || result.cache.events) && (
-                  <CacheFlag label="Events" cached={result.cache.events} />
+                  <CacheFlag label={t("cache.events")} cached={result.cache.events} />
                 )}
               </dl>
             </div>
 
             {result.notices.length > 0 && (
               <ul className="mt-3 space-y-1.5">
-                {result.notices.map((notice) => (
-                  <li key={notice}>
-                    <Notice tone="warn">{notice}</Notice>
+                {result.notices.map((notice, index) => (
+                  <li key={`${notice.code}-${index}`}>
+                    <Notice tone="warn">{tm(notice)}</Notice>
                   </li>
                 ))}
               </ul>
@@ -169,20 +175,27 @@ export default function TripExplorer() {
 
           <Card>
             <SectionHeader
-              title="Hotels"
+              title={t("hotels.title")}
               icon={<BedDouble className="size-5 text-brand" aria-hidden />}
-              description={`${plural(result.hotels.length, "hotel")} within ${params.radius} m, read from the hotels table.`}
+              description={t("hotels.within", {
+                hotels: tp("unit.hotel", result.hotels.length),
+                radius: number(params.radius),
+              })}
             />
             <HotelList hotels={result.hotels} onBook={setBookingHotel} onHotelUpdated={updateHotel} />
           </Card>
 
           <Card>
             <SectionHeader
-              title="Activities and events"
+              title={t("activities.title")}
               icon={<Landmark className="size-5 text-brand" aria-hidden />}
-              description="Places come from Overpass and Geoapify; events come from a Tavily search for the travel month."
+              description={t("activities.description")}
               actions={
-                <div role="tablist" aria-label="Activities or events" className="flex rounded-md border border-line-strong p-0.5">
+                <div
+                  role="tablist"
+                  aria-label={t("activities.switchLabel")}
+                  className="flex rounded-md border border-line-strong p-0.5"
+                >
                   {(["activities", "events"] as const).map((tab) => (
                     <button
                       key={tab}
@@ -190,11 +203,13 @@ export default function TripExplorer() {
                       type="button"
                       aria-selected={listTab === tab}
                       onClick={() => setListTab(tab)}
-                      className={`rounded px-3 py-1 text-[13px] font-medium capitalize ${
+                      className={`rounded px-3 py-1 text-[13px] font-medium ${
                         listTab === tab ? "bg-brand text-white" : "text-muted hover:text-ink"
                       }`}
                     >
-                      {tab} ({tab === "activities" ? result.activities.length : result.events.length})
+                      {t(tab === "activities" ? "activities.tabPlaces" : "activities.tabEvents", {
+                        count: tab === "activities" ? result.activities.length : result.events.length,
+                      })}
                     </button>
                   ))}
                 </div>
@@ -235,19 +250,20 @@ export default function TripExplorer() {
 
 /** Says whether a data set came from SQLite or from a live API call. */
 function CacheFlag({ label, cached }: { label: string; cached: boolean }) {
+  const { t } = useI18n();
   return (
     <div className="flex items-center gap-1.5">
       <dt className="text-muted">{label}</dt>
       <dd>
         {cached ? (
-          <Badge tone="ok" title="Read from SQLite: no external API call">
+          <Badge tone="ok" title={t("cache.fromSqliteHint")}>
             <Database className="size-3" aria-hidden />
-            SQLite cache
+            {t("cache.fromSqlite")}
           </Badge>
         ) : (
-          <Badge tone="brand" title="Fetched from the external APIs during this search, then stored in SQLite">
+          <Badge tone="brand" title={t("cache.liveHint")}>
             <RadioTower className="size-3" aria-hidden />
-            Live API
+            {t("cache.live")}
           </Badge>
         )}
       </dd>

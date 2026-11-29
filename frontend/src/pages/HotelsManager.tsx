@@ -4,8 +4,11 @@ import { BedDouble, Pencil, Plus, RefreshCw, ScanSearch, Trash2 } from "lucide-r
 import type { Destination, EnrichResult, Hotel, HotelInput } from "../types";
 import { api, errorFields, errorMessage } from "../services/api";
 import { useApp } from "../state/AppContext";
+import { msg, useI18n } from "../i18n";
+import type { Key, Msg } from "../i18n";
 import { money, prettyDateTime } from "../lib/format";
 import { SourceBadge } from "../components/SourceBadge";
+import { EnrichOutcome } from "../components/explorer/HotelList";
 import {
   Badge,
   Button,
@@ -24,12 +27,20 @@ import {
 
 type Editing = { mode: "create" } | { mode: "edit"; hotel: Hotel };
 
+/** An error about one hotel row: the row's name and what went wrong. */
+interface RowError {
+  hotel: string;
+  message: Msg;
+}
+
 export default function HotelsManager({ active }: { active: boolean }) {
   const { dataVersion, bumpDataVersion } = useApp();
+  const { t, tp, tm } = useI18n();
   const [hotels, setHotels] = useState<Hotel[]>([]);
   const [destinations, setDestinations] = useState<Destination[]>([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Msg | null>(null);
+  const [rowError, setRowError] = useState<RowError | null>(null);
 
   const [queryText, setQueryText] = useState("");
   const [source, setSource] = useState("");
@@ -41,7 +52,7 @@ export default function HotelsManager({ active }: { active: boolean }) {
 
   const load = useCallback(async () => {
     setLoading(true);
-    setError("");
+    setError(null);
     try {
       const [hotelRows, destinationRows] = await Promise.all([
         api.hotels.list({
@@ -70,14 +81,14 @@ export default function HotelsManager({ active }: { active: boolean }) {
 
   const enrich = async (hotel: Hotel, force: boolean) => {
     setBusyId(hotel.id);
-    setError("");
+    setRowError(null);
     setEnrichment(null);
     try {
       const result = await api.hotels.enrich(hotel.id, force);
       setEnrichment(result);
       setHotels((rows) => rows.map((row) => (row.id === hotel.id ? result.hotel : row)));
     } catch (caught) {
-      setError(`${hotel.name}: ${errorMessage(caught)}`);
+      setRowError({ hotel: hotel.name, message: errorMessage(caught) });
     } finally {
       setBusyId(null);
     }
@@ -85,13 +96,13 @@ export default function HotelsManager({ active }: { active: boolean }) {
 
   const remove = async (hotel: Hotel) => {
     setBusyId(hotel.id);
-    setError("");
+    setRowError(null);
     try {
       await api.hotels.remove(hotel.id);
       setHotels((rows) => rows.filter((row) => row.id !== hotel.id));
       bumpDataVersion();
     } catch (caught) {
-      setError(`${hotel.name}: ${errorMessage(caught)}`);
+      setRowError({ hotel: hotel.name, message: errorMessage(caught) });
     } finally {
       setBusyId(null);
     }
@@ -101,20 +112,13 @@ export default function HotelsManager({ active }: { active: boolean }) {
     <div className="space-y-5">
       <Card>
         <SectionHeader
-          title="Hotels Database"
+          title={t("hotelsDb.title")}
           icon={<BedDouble className="size-5 text-brand" aria-hidden />}
-          description={
-            <>
-              Direct view of the SQLite <span className="font-mono">hotels</span> table. Each row has an internal{" "}
-              <span className="font-mono">id</span> and the unique pair{" "}
-              <span className="font-mono">(source_api, external_id)</span> that prevents duplicates when the APIs are
-              queried again.
-            </>
-          }
+          description={t("hotelsDb.description")}
           actions={
             <>
               <Button size="sm" onClick={load} loading={loading} icon={<RefreshCw className="size-4" aria-hidden />}>
-                Reload
+                {t("common.reload")}
               </Button>
               <Button
                 size="sm"
@@ -122,14 +126,14 @@ export default function HotelsManager({ active }: { active: boolean }) {
                 onClick={() => setEditing({ mode: "create" })}
                 icon={<Plus className="size-4" aria-hidden />}
               >
-                Add hotel
+                {t("hotelsDb.add")}
               </Button>
             </>
           }
         />
 
         <div className="grid gap-3 border-b border-line px-4 py-3 sm:grid-cols-3">
-          <Field label="Name contains">
+          <Field label={t("hotelsDb.nameContains")}>
             {({ id }) => (
               <input
                 id={id}
@@ -140,17 +144,17 @@ export default function HotelsManager({ active }: { active: boolean }) {
               />
             )}
           </Field>
-          <Field label="Source">
+          <Field label={t("hotelsDb.source")}>
             {({ id }) => (
               <select id={id} value={source} onChange={(event) => setSource(event.target.value)} className={inputClass}>
-                <option value="">All sources</option>
+                <option value="">{t("hotelsDb.allSources")}</option>
                 <option value="overpass">Overpass</option>
                 <option value="geoapify">Geoapify</option>
-                <option value="manual">Agency (manual)</option>
+                <option value="manual">{t("source.manualLong")}</option>
               </select>
             )}
           </Field>
-          <Field label="Destination">
+          <Field label={t("field.destination")}>
             {({ id }) => (
               <select
                 id={id}
@@ -158,10 +162,12 @@ export default function HotelsManager({ active }: { active: boolean }) {
                 onChange={(event) => setDestinationId(event.target.value)}
                 className={inputClass}
               >
-                <option value="">All destinations</option>
+                <option value="">{t("hotelsDb.allDestinations")}</option>
                 {destinations.map((destination) => (
                   <option key={destination.id} value={destination.id}>
-                    {destination.name}, {destination.country}
+                    {destination.name}
+                    {t("common.separator")}
+                    {destination.country}
                   </option>
                 ))}
               </select>
@@ -169,20 +175,24 @@ export default function HotelsManager({ active }: { active: boolean }) {
           </Field>
         </div>
 
-        {(error || enrichment) && (
+        {(error || rowError || enrichment) && (
           <div className="space-y-2 px-4 pt-3">
-            {error && <Notice tone="danger">{error}</Notice>}
+            {error && <Notice tone="danger">{tm(error)}</Notice>}
+            {rowError && (
+              <Notice tone="danger">
+                <span className="font-medium">{rowError.hotel}</span>
+                {t("common.colon")}
+                {tm(rowError.message)}
+              </Notice>
+            )}
             {enrichment && (
-              <Notice tone={enrichment.notice ? "warn" : "ok"}>
-                <p className="font-medium">
-                  {enrichment.hotel.name}: {enrichment.cached ? "served from SQLite" : "enrichment finished"}
-                </p>
-                <ol className="list-inside list-decimal">
-                  {enrichment.steps.map((step) => (
-                    <li key={step}>{step}</li>
-                  ))}
-                </ol>
-                {enrichment.notice && <p className="mt-1">{enrichment.notice}</p>}
+              <div>
+                <EnrichOutcome
+                  outcome={enrichment}
+                  title={t(enrichment.cached ? "hotelsDb.enrichCached" : "hotelsDb.enrichDone", {
+                    hotel: enrichment.hotel.name,
+                  })}
+                />
                 {enrichment.cached && (
                   <Button
                     size="sm"
@@ -190,49 +200,48 @@ export default function HotelsManager({ active }: { active: boolean }) {
                     loading={busyId === enrichment.hotel.id}
                     onClick={() => enrich(enrichment.hotel, true)}
                   >
-                    Ignore the cache and call the APIs again
+                    {t("hotelsDb.forceEnrich")}
                   </Button>
                 )}
-              </Notice>
+              </div>
             )}
           </div>
         )}
 
         {hotels.length === 0 && !loading ? (
           <div className="p-4">
-            <EmptyState title="No hotel in the database for these filters">
-              Hotels are stored when a city is searched in Trip Explorer. You can also add one by hand.
-            </EmptyState>
+            <EmptyState title={t("hotelsDb.emptyTitle")}>{t("hotelsDb.emptyText")}</EmptyState>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <caption className="sr-only">Hotels stored in SQLite</caption>
+            <table className="w-full text-start text-sm">
+              <caption className="sr-only">{t("hotelsDb.caption")}</caption>
               <thead className="border-b border-line text-xs text-muted">
                 <tr>
-                  <th scope="col" className="px-4 py-2 font-medium">
-                    id
+                  {/* Column names of the SQLite table are kept as they are in the database. */}
+                  <th scope="col" className="px-4 py-2 text-start font-medium">
+                    <span className="font-mono">id</span>
                   </th>
-                  <th scope="col" className="px-2 py-2 font-medium">
-                    Name
+                  <th scope="col" className="px-2 py-2 text-start font-medium">
+                    {t("hotelsDb.col.name")}
                   </th>
-                  <th scope="col" className="px-2 py-2 font-medium">
-                    source_api
+                  <th scope="col" className="px-2 py-2 text-start font-medium">
+                    <span className="font-mono">source_api</span>
                   </th>
-                  <th scope="col" className="px-2 py-2 font-medium">
-                    external_id
+                  <th scope="col" className="px-2 py-2 text-start font-medium">
+                    <span className="font-mono">external_id</span>
                   </th>
-                  <th scope="col" className="px-2 py-2 font-medium">
-                    Destination
+                  <th scope="col" className="px-2 py-2 text-start font-medium">
+                    {t("field.destination")}
                   </th>
-                  <th scope="col" className="px-2 py-2 text-right font-medium">
-                    Price / night
+                  <th scope="col" className="px-2 py-2 text-end font-medium">
+                    {t("hotelsDb.col.price")}
                   </th>
-                  <th scope="col" className="px-2 py-2 font-medium">
-                    Enriched
+                  <th scope="col" className="px-2 py-2 text-start font-medium">
+                    {t("hotelsDb.col.enriched")}
                   </th>
-                  <th scope="col" className="px-4 py-2 text-right font-medium">
-                    Actions
+                  <th scope="col" className="px-4 py-2 text-end font-medium">
+                    {t("hotelsDb.col.actions")}
                   </th>
                 </tr>
               </thead>
@@ -247,18 +256,22 @@ export default function HotelsManager({ active }: { active: boolean }) {
                     <td className="px-2 py-2">
                       <SourceBadge source={hotel.source_api} />
                     </td>
-                    <td className="max-w-44 truncate px-2 py-2 font-mono text-xs text-muted" title={hotel.external_id}>
+                    <td
+                      className="max-w-44 truncate px-2 py-2 font-mono text-xs text-muted"
+                      dir="ltr"
+                      title={hotel.external_id}
+                    >
                       {hotel.external_id}
                     </td>
                     <td className="px-2 py-2">{hotel.destination?.name ?? `#${hotel.destination_id}`}</td>
-                    <td className="px-2 py-2 text-right font-mono">{money(hotel.price_per_night)}</td>
+                    <td className="px-2 py-2 text-end font-mono">{money(hotel.price_per_night)}</td>
                     <td className="px-2 py-2">
                       {hotel.enriched_at ? (
                         <Badge tone="ok" title={`enriched_at = ${hotel.enriched_at}`}>
                           {prettyDateTime(hotel.enriched_at)}
                         </Badge>
                       ) : (
-                        <Badge>Not enriched</Badge>
+                        <Badge>{t("hotelsDb.notEnriched")}</Badge>
                       )}
                     </td>
                     <td className="px-4 py-2">
@@ -268,20 +281,20 @@ export default function HotelsManager({ active }: { active: boolean }) {
                           onClick={() => setEditing({ mode: "edit", hotel })}
                           icon={<Pencil className="size-4" aria-hidden />}
                         >
-                          Edit
+                          {t("common.edit")}
                         </Button>
                         <Button
                           size="sm"
                           loading={busyId === hotel.id}
                           onClick={() => enrich(hotel, false)}
-                          title="Tavily + scraper. If the hotel was enriched recently, the answer comes from SQLite."
+                          title={t("hotelsDb.enrichHint")}
                           icon={<ScanSearch className="size-4" aria-hidden />}
                         >
-                          Enrich
+                          {t("hotelsDb.enrich")}
                         </Button>
                         <ConfirmButton
-                          label="Delete"
-                          confirmLabel="Confirm"
+                          label={t("common.delete")}
+                          confirmLabel={t("common.confirm")}
                           icon={<Trash2 className="size-4" aria-hidden />}
                           onConfirm={() => remove(hotel)}
                         />
@@ -294,8 +307,8 @@ export default function HotelsManager({ active }: { active: boolean }) {
           </div>
         )}
         <p className="border-t border-line px-4 py-2 text-xs text-muted">
-          {hotels.length} row{hotels.length === 1 ? "" : "s"}. Prices are agency rates: the APIs do not publish them, so
-          a new hotel starts at the agency's base rate for its star category and can be edited here.
+          {tp("unit.row", hotels.length)}
+          {t("common.sentenceEnd")} {t("hotelsDb.pricesNote")}
         </p>
       </Card>
 
@@ -375,10 +388,18 @@ function initialState(editing: Editing): FormState {
   };
 }
 
+interface TextOptions {
+  hint?: string;
+  /** Codes, numbers, URLs: monospace and left-to-right in every language. */
+  code?: boolean;
+  type?: string;
+}
+
 function HotelFormModal({ editing, destinations, onClose, onSaved }: HotelFormModalProps) {
+  const { t, tp, tm } = useI18n();
   const [form, setForm] = useState<FormState>(() => initialState(editing));
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [message, setMessage] = useState("");
+  const [errors, setErrors] = useState<Record<string, Msg>>({});
+  const [message, setMessage] = useState<Msg | null>(null);
   const [saving, setSaving] = useState(false);
 
   const set = (key: keyof FormState) => (value: string) => setForm((current) => ({ ...current, [key]: value }));
@@ -386,13 +407,13 @@ function HotelFormModal({ editing, destinations, onClose, onSaved }: HotelFormMo
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setErrors({});
-    setMessage("");
+    setMessage(null);
 
-    const local: Record<string, string> = {};
-    if (form.name.trim() === "") local.name = "name is required";
-    if (form.destination_id === "") local.destination_id = "destination is required";
+    const local: Record<string, Msg> = {};
+    if (form.name.trim() === "") local.name = msg("hotel.name_required", "name is required");
+    if (form.destination_id === "") local.destination_id = msg("hotel.destination_required", "destination is required");
     for (const key of ["lat", "lon", "price_per_night"] as const) {
-      if (form[key] !== "" && Number.isNaN(Number(form[key]))) local[key] = "must be a number";
+      if (form[key] !== "" && Number.isNaN(Number(form[key]))) local[key] = msg("number.invalid", "must be a number");
     }
     if (Object.keys(local).length > 0) {
       setErrors(local);
@@ -429,17 +450,18 @@ function HotelFormModal({ editing, destinations, onClose, onSaved }: HotelFormMo
     }
   };
 
-  const text = (key: keyof FormState, label: string, options: { hint?: string; mono?: boolean; type?: string } = {}) => (
-    <Field label={label} error={errors[key]} hint={options.hint}>
+  const text = (key: keyof FormState, label: Key, options: TextOptions = {}) => (
+    <Field label={t(label)} error={errors[key]} hint={options.hint}>
       {({ id, describedBy, invalid }) => (
         <input
           id={id}
           type={options.type ?? "text"}
+          dir={options.code ? "ltr" : undefined}
           value={form[key]}
           onChange={(event) => set(key)(event.target.value)}
           aria-invalid={invalid}
           aria-describedby={describedBy}
-          className={`${inputClass} ${options.mono ? "font-mono" : ""} ${invalid ? invalidClass : ""}`}
+          className={`${inputClass} ${options.code ? "text-start font-mono" : ""} ${invalid ? invalidClass : ""}`}
         />
       )}
     </Field>
@@ -448,35 +470,32 @@ function HotelFormModal({ editing, destinations, onClose, onSaved }: HotelFormMo
   return (
     <Modal
       wide
-      title={editing.mode === "create" ? "Add a hotel" : `Edit hotel #${editing.hotel.id}`}
+      title={editing.mode === "create" ? t("hotelForm.addTitle") : t("hotelForm.editTitle", { id: editing.hotel.id })}
       onClose={onClose}
       footer={
         <>
-          <Button onClick={onClose}>Close</Button>
+          <Button onClick={onClose}>{t("common.close")}</Button>
           <Button type="submit" form="hotel-form" variant="primary" loading={saving}>
-            {editing.mode === "create" ? "Insert row" : "Update row"}
+            {editing.mode === "create" ? t("hotelForm.insert") : t("hotelForm.update")}
           </Button>
         </>
       }
     >
       <form id="hotel-form" onSubmit={submit} noValidate className="space-y-4">
         {editing.mode === "edit" ? (
-          <p className="rounded-md bg-paper px-3 py-2 font-mono text-xs text-muted">
+          <p className="rounded-md bg-paper px-3 py-2 font-mono text-xs text-muted" dir="ltr">
             source_api = {editing.hotel.source_api} · external_id = {editing.hotel.external_id}
           </p>
         ) : (
-          <p className="text-sm text-muted">
-            The row is stored with <span className="font-mono">source_api = manual</span> and a generated{" "}
-            <span className="font-mono">external_id</span>.
-          </p>
+          <p className="text-sm text-muted">{t("hotelForm.manualNote")}</p>
         )}
 
         <div className="grid gap-3 sm:grid-cols-2">
-          {text("name", "Name")}
+          {text("name", "field.name")}
           <Field
-            label="Destination"
+            label={t("field.destination")}
             error={errors.destination_id}
-            hint={destinations.length === 0 ? "Search a city in Trip Explorer first: destinations are created there." : undefined}
+            hint={destinations.length === 0 ? t("hotelForm.noDestinations") : undefined}
           >
             {({ id, describedBy, invalid }) => (
               <select
@@ -487,10 +506,12 @@ function HotelFormModal({ editing, destinations, onClose, onSaved }: HotelFormMo
                 aria-describedby={describedBy}
                 className={`${inputClass} ${invalid ? invalidClass : ""}`}
               >
-                <option value="">Choose a destination</option>
+                <option value="">{t("hotelForm.chooseDestination")}</option>
                 {destinations.map((destination) => (
                   <option key={destination.id} value={destination.id}>
-                    {destination.name}, {destination.country}
+                    {destination.name}
+                    {t("common.separator")}
+                    {destination.country}
                   </option>
                 ))}
               </select>
@@ -499,38 +520,38 @@ function HotelFormModal({ editing, destinations, onClose, onSaved }: HotelFormMo
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Stars" error={errors.stars}>
+          <Field label={t("field.stars")} error={errors.stars}>
             {({ id }) => (
               <select id={id} value={form.stars} onChange={(event) => set("stars")(event.target.value)} className={inputClass}>
-                <option value="0">Unrated</option>
+                <option value="0">{t("hotel.unrated")}</option>
                 {[1, 2, 3, 4, 5].map((stars) => (
                   <option key={stars} value={stars}>
-                    {stars}
+                    {tp("unit.star", stars)}
                   </option>
                 ))}
               </select>
             )}
           </Field>
-          {text("price_per_night", "Price per night (EUR)", {
-            mono: true,
-            hint: editing.mode === "create" ? "Leave empty to use the agency base rate for the star category." : undefined,
+          {text("price_per_night", "field.price_per_night", {
+            code: true,
+            hint: editing.mode === "create" ? t("hotelForm.priceHint") : undefined,
           })}
         </div>
 
-        {text("address", "Address")}
+        {text("address", "field.address")}
 
         <div className="grid gap-3 sm:grid-cols-2">
-          {text("lat", "Latitude", { mono: true, hint: "Needed for distances and routes." })}
-          {text("lon", "Longitude", { mono: true })}
+          {text("lat", "field.lat", { code: true, hint: t("hotelForm.coordinatesHint") })}
+          {text("lon", "field.lon", { code: true })}
         </div>
 
         <div className="grid gap-3 sm:grid-cols-3">
-          {text("website", "Website", { hint: "Used by “Enrich”." })}
-          {text("phone", "Phone")}
-          {text("email", "E-mail", { type: "email" })}
+          {text("website", "field.website", { code: true, hint: t("hotelForm.websiteHint") })}
+          {text("phone", "field.phone", { code: true })}
+          {text("email", "field.email", { code: true, type: "email" })}
         </div>
 
-        <Field label="Description" error={errors.description}>
+        <Field label={t("field.description")} error={errors.description}>
           {({ id }) => (
             <textarea
               id={id}
@@ -541,7 +562,7 @@ function HotelFormModal({ editing, destinations, onClose, onSaved }: HotelFormMo
             />
           )}
         </Field>
-        {text("image_url", "Image URL")}
+        {text("image_url", "field.image_url", { code: true })}
 
         <ErrorList
           errors={errors}
@@ -560,8 +581,9 @@ function HotelFormModal({ editing, destinations, onClose, onSaved }: HotelFormMo
             "image_url",
           ]}
         />
-        {message && <Notice tone="danger">{message}</Notice>}
+        {message && <Notice tone="danger">{tm(message)}</Notice>}
       </form>
     </Modal>
   );
 }
+

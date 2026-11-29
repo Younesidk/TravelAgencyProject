@@ -1,8 +1,11 @@
 // Client-side mirror of backend/internal/validators/date_validator.go.
 //
-// Each rule below has the same number, limit and wording as in the Go file.
-// These schemas give the user instant feedback; the backend re-checks
-// everything and remains the authority (HTTP 400 with per-field messages).
+// Each rule below has the same number, limit and message code as in the Go
+// file (for example "checkin.past"), so a rule broken in the browser and the
+// same rule broken on the server are shown with the same translated sentence
+// (see i18n/en.ts, fr.ts, ar.ts, keys "msg.*"). These schemas give instant
+// feedback; the backend re-checks everything and remains the authority
+// (HTTP 400 with per-field messages).
 //
 //  1. Dates are strict YYYY-MM-DD and must exist in the calendar.
 //  2. check_in_date cannot be in the past.
@@ -16,6 +19,8 @@
 //     the return flight cannot depart before check-out.
 
 import { z } from "zod";
+import { msg } from "../i18n/core";
+import type { Msg } from "../i18n/core";
 
 export const MAX_STAY_NIGHTS = 90;
 export const MAX_ADVANCE_YEARS = 2;
@@ -24,7 +29,8 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export type FieldErrors = Record<string, string>;
+/** One translatable message per rejected field. */
+export type FieldErrors = Record<string, Msg>;
 
 /**
  * Parses a strict YYYY-MM-DD date into a UTC-midnight timestamp.
@@ -117,24 +123,25 @@ export function flightRanges(departure: string, checkIn?: string, checkOut?: str
   };
 }
 
-/** Rule 1: returns the reason a date string is rejected, or "" if it is valid. */
-function dateError(value: string): string {
-  if (value === "") return "choose a date";
-  if (!DATE_PATTERN.test(value)) return `"${value}" is not in YYYY-MM-DD format`;
-  if (parseDate(value) === null) return `"${value}" is not a real calendar date`;
-  return "";
+/** Rule 1: the reason a date string is rejected, or null if it is valid. */
+function dateError(value: string): Msg | null {
+  if (value === "") return msg("date.required", "choose a date");
+  if (!DATE_PATTERN.test(value)) return msg("date.format", `"${value}" is not in YYYY-MM-DD format`, { value });
+  if (parseDate(value) === null) return msg("date.invalid", `"${value}" is not a real calendar date`, { value });
+  return null;
 }
 
-/** Rule 6 (time part): "" when the value is empty or a valid HH:MM. */
-export function timeError(value: string): string {
-  if (value === "" || TIME_PATTERN.test(value)) return "";
-  return `"${value}" is not a valid time (expected HH:MM, 00:00 to 23:59)`;
+/** Rule 6 (time part): null when the value is empty or a valid HH:MM. */
+export function timeError(value: string): Msg | null {
+  if (value === "" || TIME_PATTERN.test(value)) return null;
+  return msg("time.invalid", `"${value}" is not a valid time (expected HH:MM, 00:00 to 23:59)`, { value });
 }
 
 type Ctx = z.RefinementCtx;
 
-function issue(ctx: Ctx, field: string, message: string) {
-  ctx.addIssue({ code: "custom", path: [field], message });
+/** Records a rule violation; the message travels in the issue's params. */
+function issue(ctx: Ctx, field: string, message: Msg) {
+  ctx.addIssue({ code: "custom", path: [field], message: message.text, params: { message } });
 }
 
 // ---------------------------------------------------------------------------
@@ -157,12 +164,15 @@ export function staySchema(today: string = todayISO()) {
     if (start !== null && now !== null) {
       const latest = addYears(now, MAX_ADVANCE_YEARS);
       if (start < now) {
-        issue(ctx, "check_in_date", `check-in ${checkIn} is in the past (today is ${today})`);
+        issue(ctx, "check_in_date", msg("checkin.past", `check-in ${checkIn} is in the past (today is ${today})`, { date: checkIn, today }));
       } else if (start > latest) {
         issue(
           ctx,
           "check_in_date",
-          `check-in cannot be more than ${MAX_ADVANCE_YEARS} years ahead (latest: ${formatDate(latest)})`,
+          msg("checkin.too_far", `check-in cannot be more than ${MAX_ADVANCE_YEARS} years ahead (latest: ${formatDate(latest)})`, {
+            years: MAX_ADVANCE_YEARS,
+            latest: formatDate(latest),
+          }),
         );
       }
     }
@@ -170,11 +180,25 @@ export function staySchema(today: string = todayISO()) {
     if (start !== null && end !== null) {
       const nights = Math.round((end - start) / DAY_MS);
       if (nights === 0) {
-        issue(ctx, "check_out_date", "check-out must be at least 1 night after check-in (same day given)");
+        issue(ctx, "check_out_date", msg("checkout.same_day", "check-out must be at least 1 night after check-in (same day given)"));
       } else if (nights < 0) {
-        issue(ctx, "check_out_date", `check-out ${checkOut} is before check-in ${checkIn}`);
+        issue(
+          ctx,
+          "check_out_date",
+          msg("checkout.before_checkin", `check-out ${checkOut} is before check-in ${checkIn}`, {
+            check_out: checkOut,
+            check_in: checkIn,
+          }),
+        );
       } else if (nights > MAX_STAY_NIGHTS) {
-        issue(ctx, "check_out_date", `stay of ${nights} nights exceeds the maximum of ${MAX_STAY_NIGHTS} nights`);
+        issue(
+          ctx,
+          "check_out_date",
+          msg("checkout.too_long", `stay of ${nights} nights exceeds the maximum of ${MAX_STAY_NIGHTS} nights`, {
+            nights,
+            max: MAX_STAY_NIGHTS,
+          }),
+        );
       }
     }
   });
@@ -197,7 +221,11 @@ export function activityScheduleSchema(checkIn: string, checkOut: string) {
         issue(
           ctx,
           "scheduled_date",
-          `activity date ${value.scheduled_date} is outside the stay (${checkIn} to ${checkOut}, both included)`,
+          msg(
+            "activity.outside_stay",
+            `activity date ${value.scheduled_date} is outside the stay (${checkIn} to ${checkOut}, both included)`,
+            { date: value.scheduled_date, from: checkIn, to: checkOut },
+          ),
         );
       }
     }
@@ -233,7 +261,7 @@ export function flightDatesSchema(options: FlightSchemaOptions = {}) {
 
       if (departure === "") {
         if (options.departureRequired) {
-          issue(ctx, "flight_departure_date", "departure date is required (YYYY-MM-DD)");
+          issue(ctx, "flight_departure_date", msg("flight.departure_required", "departure date is required (YYYY-MM-DD)"));
         }
       } else {
         const error = dateError(departure);
@@ -241,7 +269,7 @@ export function flightDatesSchema(options: FlightSchemaOptions = {}) {
         if (error) {
           issue(ctx, "flight_departure_date", error);
         } else if (parsed !== null && now !== null && parsed < now) {
-          issue(ctx, "flight_departure_date", `flight departure ${departure} is in the past`);
+          issue(ctx, "flight_departure_date", msg("flight.departure_past", `flight departure ${departure} is in the past`, { date: departure }));
         } else {
           dep = parsed;
         }
@@ -253,9 +281,16 @@ export function flightDatesSchema(options: FlightSchemaOptions = {}) {
         if (error) {
           issue(ctx, "flight_return_date", error);
         } else if (departure === "") {
-          issue(ctx, "flight_return_date", "a return date needs a departure date");
+          issue(ctx, "flight_return_date", msg("flight.return_needs_departure", "a return date needs a departure date"));
         } else if (dep !== null && parsed !== null && parsed < dep) {
-          issue(ctx, "flight_return_date", `return flight ${back} is before the departure ${departure}`);
+          issue(
+            ctx,
+            "flight_return_date",
+            msg("flight.return_before_departure", `return flight ${back} is before the departure ${departure}`, {
+              return: back,
+              departure,
+            }),
+          );
         } else {
           ret = parsed;
         }
@@ -270,14 +305,20 @@ export function flightDatesSchema(options: FlightSchemaOptions = {}) {
         issue(
           ctx,
           "flight_departure_date",
-          `outbound flight ${departure} departs after the hotel check-in ${options.checkIn}`,
+          msg("flight.departs_after_checkin", `outbound flight ${departure} departs after the hotel check-in ${options.checkIn}`, {
+            departure,
+            check_in: options.checkIn ?? "",
+          }),
         );
       }
       if (ret !== null && ret < end) {
         issue(
           ctx,
           "flight_return_date",
-          `return flight ${back} departs before the hotel check-out ${options.checkOut}`,
+          msg("flight.returns_before_checkout", `return flight ${back} departs before the hotel check-out ${options.checkOut}`, {
+            return: back,
+            check_out: options.checkOut ?? "",
+          }),
         );
       }
     });
@@ -297,7 +338,9 @@ export function fieldErrors(schema: z.ZodType, data: unknown): FieldErrors {
   const errors: FieldErrors = {};
   for (const item of result.error.issues) {
     const field = item.path.join(".");
-    if (!(field in errors)) errors[field] = item.message;
+    if (field in errors) continue;
+    const carried = (item as { params?: { message?: Msg } }).params?.message;
+    errors[field] = carried ?? msg("error", item.message, { error: item.message });
   }
   return errors;
 }

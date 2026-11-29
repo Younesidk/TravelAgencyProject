@@ -1,13 +1,16 @@
 import { Database } from "lucide-react";
 import type { ServedFrom, SourceApi } from "../types";
+import { useI18n } from "../i18n";
+import type { Key } from "../i18n";
 import { Badge } from "./ui";
 import type { Tone } from "./ui";
 
-const SOURCES: Record<SourceApi, { label: string; tone: Tone; title: string }> = {
-  overpass: { label: "Overpass", tone: "brand", title: "Row created from the Overpass API (OpenStreetMap)" },
-  geoapify: { label: "Geoapify", tone: "accent", title: "Row created from the Geoapify Places API" },
-  tavily: { label: "Tavily", tone: "warn", title: "Row created from a Tavily web search" },
-  manual: { label: "Agency", tone: "neutral", title: "Row entered by hand in the Hotels Database Manager" },
+// API names stay as they are; only the agency's own label and the hints are translated.
+const SOURCES: Record<SourceApi, { label: string | Key; translate: boolean; tone: Tone; title: Key }> = {
+  overpass: { label: "Overpass", translate: false, tone: "brand", title: "source.overpassHint" },
+  geoapify: { label: "Geoapify", translate: false, tone: "accent", title: "source.geoapifyHint" },
+  tavily: { label: "Tavily", translate: false, tone: "warn", title: "source.tavilyHint" },
+  manual: { label: "source.manual", translate: true, tone: "neutral", title: "source.manualHint" },
 };
 
 /**
@@ -15,16 +18,21 @@ const SOURCES: Record<SourceApi, { label: string; tone: Tone; title: string }> =
  * answer was read from SQLite without any API call, a "SQLite Cache" badge.
  */
 export function SourceBadge({ source, servedFrom }: { source: SourceApi; servedFrom?: ServedFrom }) {
-  const info = SOURCES[source] ?? { label: source, tone: "neutral" as Tone, title: source };
+  const { t } = useI18n();
+  const info = SOURCES[source];
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
-      <Badge tone={info.tone} title={info.title}>
-        {info.label}
-      </Badge>
+      {info ? (
+        <Badge tone={info.tone} title={t(info.title)}>
+          {info.translate ? t(info.label as Key) : info.label}
+        </Badge>
+      ) : (
+        <Badge>{source}</Badge>
+      )}
       {servedFrom === "sqlite_cache" && (
-        <Badge tone="ok" title="Served from the SQLite cache: no external API was called for this row">
+        <Badge tone="ok" title={t("cache.rowFromSqliteHint")}>
           <Database className="size-3" aria-hidden />
-          SQLite Cache
+          {t("cache.fromSqlite")}
         </Badge>
       )}
     </span>

@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 
 	"travelagency/internal/clients"
+	"travelagency/internal/messages"
 	"travelagency/internal/models"
 	"travelagency/internal/services"
 	"travelagency/internal/validators"
@@ -39,9 +40,9 @@ func (h *TripHandler) Search(c *gin.Context) {
 	destination := strings.TrimSpace(c.Query("destination"))
 	switch {
 	case destination == "":
-		errs.Add("destination", "destination is required")
+		errs.Add("destination", messages.New("destination.required", "destination is required"))
 	case len(destination) > 100:
-		errs.Add("destination", "destination is limited to 100 characters")
+		errs.Add("destination", messages.New("destination.too_long", "destination is limited to 100 characters", "max", "100"))
 	}
 
 	checkIn, checkOut, stayErrs := validators.ValidateStay(c.Query("check_in_date"), c.Query("check_out_date"), today)
@@ -51,7 +52,9 @@ func (h *TripHandler) Search(c *gin.Context) {
 	if raw := c.Query("radius"); raw != "" {
 		value, err := strconv.Atoi(raw)
 		if err != nil || value < services.MinRadiusM || value > services.MaxRadiusM {
-			errs.Add("radius", fmt.Sprintf("radius must be a number of metres between %d and %d", services.MinRadiusM, services.MaxRadiusM))
+			errs.Add("radius", messages.New("radius.range",
+				fmt.Sprintf("radius must be a number of metres between %d and %d", services.MinRadiusM, services.MaxRadiusM),
+				"min", strconv.Itoa(services.MinRadiusM), "max", strconv.Itoa(services.MaxRadiusM)))
 		} else {
 			radius = value
 		}
@@ -59,14 +62,15 @@ func (h *TripHandler) Search(c *gin.Context) {
 
 	category := c.DefaultQuery("category", "attraction")
 	if !contains(clients.ActivityCategories, category) {
-		errs.Add("category", "category must be one of: "+strings.Join(clients.ActivityCategories, ", "))
+		errs.Add("category", messages.New("category.invalid", "category must be one of: "+strings.Join(clients.ActivityCategories, ", "),
+			"allowed", strings.Join(clients.ActivityCategories, ", ")))
 	}
 
 	minStars := 0
 	if raw := c.Query("min_stars"); raw != "" {
 		value, err := strconv.Atoi(raw)
 		if err != nil || value < 0 || value > 5 {
-			errs.Add("min_stars", "min_stars must be between 0 and 5")
+			errs.Add("min_stars", messages.New("min_stars.range", "min_stars must be between 0 and 5"))
 		} else {
 			minStars = value
 		}
@@ -111,18 +115,19 @@ func (h *TripHandler) Routes(c *gin.Context) {
 
 	errs := validators.FieldErrors{}
 	if req.HotelID == 0 {
-		errs.Add("hotel_id", "choose a hotel")
+		errs.Add("hotel_id", messages.New("routes.hotel_required", "choose a hotel"))
 	}
 	if len(req.ActivityIDs) == 0 {
-		errs.Add("activity_ids", "choose at least one activity")
+		errs.Add("activity_ids", messages.New("routes.activity_required", "choose at least one activity"))
 	} else if len(req.ActivityIDs) > 10 {
-		errs.Add("activity_ids", "at most 10 activities per calculation")
+		errs.Add("activity_ids", messages.New("routes.too_many", "at most 10 activities per calculation", "max", "10"))
 	}
 	if req.Mode == "" {
 		req.Mode = "drive"
 	}
 	if !contains(clients.RouteModes, req.Mode) {
-		errs.Add("mode", "mode must be one of: "+strings.Join(clients.RouteModes, ", "))
+		errs.Add("mode", messages.New("routes.mode_invalid", "mode must be one of: "+strings.Join(clients.RouteModes, ", "),
+			"allowed", strings.Join(clients.RouteModes, ", ")))
 	}
 	if errs.HasErrors() {
 		writeError(c, errs, http.StatusBadRequest)
@@ -154,7 +159,7 @@ func (h *TripHandler) Destinations(c *gin.Context) {
 func (h *TripHandler) Activities(c *gin.Context) {
 	destinationID, err := strconv.ParseUint(c.Query("destination_id"), 10, 32)
 	if err != nil || destinationID == 0 {
-		badRequest(c, "destination_id", "destination_id is required")
+		badRequest(c, "destination_id", messages.New("destination.id_required", "destination_id is required"))
 		return
 	}
 	var activities []models.Activity

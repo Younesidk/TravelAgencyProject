@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Clock } from "lucide-react";
 import type { Destination, LocalTime } from "../../types";
+import { useI18n } from "../../i18n";
 import { Badge, Card } from "../ui";
 
 /**
@@ -8,6 +9,7 @@ import { Badge, Card } from "../ui";
  * (time_client.go); the clock then ticks in the browser from that offset.
  */
 export function LocalTimeCard({ destination, localTime }: { destination: Destination; localTime: LocalTime | null }) {
+  const { t, info } = useI18n();
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -19,9 +21,9 @@ export function LocalTimeCard({ destination, localTime }: { destination: Destina
     return (
       <Card className="p-4">
         <h3 className="flex items-center gap-2 font-semibold">
-          <Clock className="size-4 text-brand" aria-hidden /> Local time
+          <Clock className="size-4 text-brand" aria-hidden /> {t("time.title")}
         </h3>
-        <p className="mt-2 text-sm text-muted">The time service did not answer for this search.</p>
+        <p className="mt-2 text-sm text-muted">{t("time.unavailable")}</p>
       </Card>
     );
   }
@@ -29,7 +31,7 @@ export function LocalTimeCard({ destination, localTime }: { destination: Destina
   // Shift "now" by the destination's offset, then read it with UTC getters.
   const shifted = new Date(now + localTime.utc_offset_seconds * 1000);
   const time = shifted.toISOString().slice(11, 19);
-  const day = shifted.toLocaleDateString("en-GB", {
+  const day = shifted.toLocaleDateString(info.locale, {
     weekday: "long",
     day: "numeric",
     month: "long",
@@ -41,25 +43,29 @@ export function LocalTimeCard({ destination, localTime }: { destination: Destina
     <Card className="p-4">
       <div className="flex items-center justify-between gap-2">
         <h3 className="flex items-center gap-2 font-semibold">
-          <Clock className="size-4 text-brand" aria-hidden /> Local time in {destination.name}
+          <Clock className="size-4 text-brand" aria-hidden /> {t("time.titleIn", { city: destination.name })}
         </h3>
-        <Badge tone="brand" title="API that provided the time zone">
+        <Badge tone="brand" title={t("time.sourceHint")}>
           {localTime.source === "timeapi.io" ? "TimeAPI.io" : "Open-Meteo"}
         </Badge>
       </div>
 
-      <p className="mt-3 font-mono text-4xl font-semibold tracking-tight text-ink" aria-live="off">
+      <p className="mt-3 font-mono text-4xl font-semibold tracking-tight text-ink" dir="ltr" aria-live="off">
         {time}
       </p>
       <p className="text-sm text-muted">{day}</p>
 
       <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-        <dt className="text-muted">Time zone</dt>
-        <dd className="font-mono">{localTime.timezone}</dd>
-        <dt className="text-muted">UTC offset</dt>
-        <dd className="font-mono">UTC{localTime.utc_offset}</dd>
-        <dt className="text-muted">Daylight saving</dt>
-        <dd>{localTime.dst_active ? "In effect" : "Not in effect"}</dd>
+        <dt className="text-muted">{t("time.zone")}</dt>
+        <dd className="font-mono" dir="ltr">
+          {localTime.timezone}
+        </dd>
+        <dt className="text-muted">{t("time.offset")}</dt>
+        <dd className="font-mono" dir="ltr">
+          UTC{localTime.utc_offset}
+        </dd>
+        <dt className="text-muted">{t("time.dst")}</dt>
+        <dd>{localTime.dst_active ? t("time.dstOn") : t("time.dstOff")}</dd>
       </dl>
     </Card>
   );

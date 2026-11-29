@@ -5,6 +5,9 @@
 // feedback; this package is the authority: a request that breaks a rule is
 // answered with HTTP 400 and one message per offending field.
 //
+// Every message has a stable code (for example "checkin.past") so the
+// frontend can show it in English, French or Arabic; see internal/messages.
+//
 // Rules
 //  1. Dates are strict "YYYY-MM-DD" and must exist in the calendar
 //     (2026-02-30 and 2026-04-31 are rejected).
@@ -24,8 +27,11 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+
+	"travelagency/internal/messages"
 )
 
 const (
@@ -43,11 +49,11 @@ var (
 )
 
 // FieldErrors maps a JSON field name to the reason it was rejected.
-type FieldErrors map[string]string
+type FieldErrors map[string]messages.Message
 
 // Add records msg for field unless that field already has an error, so the
 // first (most basic) problem is the one reported.
-func (fe FieldErrors) Add(field, msg string) {
+func (fe FieldErrors) Add(field string, msg messages.Message) {
 	if _, exists := fe[field]; !exists {
 		fe[field] = msg
 	}
@@ -63,11 +69,20 @@ func (fe FieldErrors) Merge(other FieldErrors) {
 // HasErrors reports whether at least one field was rejected.
 func (fe FieldErrors) HasErrors() bool { return len(fe) > 0 }
 
+// Texts returns the English text of every error, by field.
+func (fe FieldErrors) Texts() map[string]string {
+	out := make(map[string]string, len(fe))
+	for field, msg := range fe {
+		out[field] = msg.Text
+	}
+	return out
+}
+
 // Error makes FieldErrors usable as an error value.
 func (fe FieldErrors) Error() string {
 	parts := make([]string, 0, len(fe))
 	for field, msg := range fe {
-		parts = append(parts, field+": "+msg)
+		parts = append(parts, field+": "+msg.Text)
 	}
 	sort.Strings(parts)
 	return strings.Join(parts, "; ")
@@ -80,18 +95,19 @@ func Today() time.Time {
 	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 }
 
-// ParseDate parses a strict YYYY-MM-DD calendar date.
+// ParseDate parses a strict YYYY-MM-DD calendar date. The error it returns is
+// a messages.Message (codes date.required, date.format, date.invalid).
 func ParseDate(value string) (time.Time, error) {
 	if value == "" {
-		return time.Time{}, fmt.Errorf("date is required (YYYY-MM-DD)")
+		return time.Time{}, messages.New("date.required", "date is required (YYYY-MM-DD)")
 	}
 	if !datePattern.MatchString(value) {
-		return time.Time{}, fmt.Errorf("%q is not in YYYY-MM-DD format", value)
+		return time.Time{}, messages.New("date.format", fmt.Sprintf("%q is not in YYYY-MM-DD format", value), "value", value)
 	}
 	// time.Parse rejects impossible dates such as 2026-02-30.
 	t, err := time.ParseInLocation(DateLayout, value, time.UTC)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("%q is not a real calendar date", value)
+		return time.Time{}, messages.New("date.invalid", fmt.Sprintf("%q is not a real calendar date", value), "value", value)
 	}
 	return t, nil
 }
@@ -111,30 +127,39 @@ func ValidateStay(checkIn, checkOut string, today time.Time) (in, out time.Time,
 
 	in, errIn := ParseDate(checkIn)
 	if errIn != nil {
-		errs.Add("check_in_date", errIn.Error())
+		errs.Add("check_in_date", messages.From(errIn))
 	}
 	out, errOut := ParseDate(checkOut)
 	if errOut != nil {
-		errs.Add("check_out_date", errOut.Error())
+		errs.Add("check_out_date", messages.From(errOut))
 	}
 
 	if errIn == nil {
 		if in.Before(today) {
-			errs.Add("check_in_date", fmt.Sprintf("check-in %s is in the past (today is %s)", checkIn, FormatDate(today)))
+			errs.Add("check_in_date", messages.New("checkin.past",
+				fmt.Sprintf("check-in %s is in the past (today is %s)", checkIn, FormatDate(today)),
+				"date", checkIn, "today", FormatDate(today)))
 		}
 		if latest := today.AddDate(MaxAdvanceYears, 0, 0); in.After(latest) {
-			errs.Add("check_in_date", fmt.Sprintf("check-in cannot be more than %d years ahead (latest: %s)", MaxAdvanceYears, FormatDate(latest)))
+			errs.Add("check_in_date", messages.New("checkin.too_far",
+				fmt.Sprintf("check-in cannot be more than %d years ahead (latest: %s)", MaxAdvanceYears, FormatDate(latest)),
+				"years", strconv.Itoa(MaxAdvanceYears), "latest", FormatDate(latest)))
 		}
 	}
 
 	if errIn == nil && errOut == nil {
-		switch {
+		switch nights := Nights(in, out); {
 		case out.Equal(in):
-			errs.Add("check_out_date", "check-out must be at least 1 night after check-in (same day given)")
+			errs.Add("check_out_date", messages.New("checkout.same_day",
+				"check-out must be at least 1 night after check-in (same day given)"))
 		case out.Before(in):
-			errs.Add("check_out_date", fmt.Sprintf("check-out %s is before check-in %s", checkOut, checkIn))
-		case Nights(in, out) > MaxStayNights:
-			errs.Add("check_out_date", fmt.Sprintf("stay of %d nights exceeds the maximum of %d nights", Nights(in, out), MaxStayNights))
+			errs.Add("check_out_date", messages.New("checkout.before_checkin",
+				fmt.Sprintf("check-out %s is before check-in %s", checkOut, checkIn),
+				"check_out", checkOut, "check_in", checkIn))
+		case nights > MaxStayNights:
+			errs.Add("check_out_date", messages.New("checkout.too_long",
+				fmt.Sprintf("stay of %d nights exceeds the maximum of %d nights", nights, MaxStayNights),
+				"nights", strconv.Itoa(nights), "max", strconv.Itoa(MaxStayNights)))
 		}
 	}
 
@@ -148,25 +173,28 @@ func ValidateActivitySchedule(scheduledDate, scheduledTime string, checkIn, chec
 
 	day, err := ParseDate(scheduledDate)
 	if err != nil {
-		errs.Add("scheduled_date", err.Error())
+		errs.Add("scheduled_date", messages.From(err))
 	} else if day.Before(checkIn) || day.After(checkOut) {
-		errs.Add("scheduled_date", fmt.Sprintf("activity date %s is outside the stay (%s to %s, both included)",
-			scheduledDate, FormatDate(checkIn), FormatDate(checkOut)))
+		errs.Add("scheduled_date", messages.New("activity.outside_stay",
+			fmt.Sprintf("activity date %s is outside the stay (%s to %s, both included)",
+				scheduledDate, FormatDate(checkIn), FormatDate(checkOut)),
+			"date", scheduledDate, "from", FormatDate(checkIn), "to", FormatDate(checkOut)))
 	}
 
-	if msg := ValidateTime(scheduledTime); msg != "" {
+	if msg, bad := ValidateTime(scheduledTime); bad {
 		errs.Add("scheduled_time", msg)
 	}
 	return errs
 }
 
-// ValidateTime returns an error message when value is neither empty nor a
-// strict 24-hour HH:MM time.
-func ValidateTime(value string) string {
+// ValidateTime reports whether value is neither empty nor a strict 24-hour
+// HH:MM time, and why.
+func ValidateTime(value string) (messages.Message, bool) {
 	if value == "" || timePattern.MatchString(value) {
-		return ""
+		return messages.Message{}, false
 	}
-	return fmt.Sprintf("%q is not a valid time (expected HH:MM, 00:00 to 23:59)", value)
+	return messages.New("time.invalid",
+		fmt.Sprintf("%q is not a valid time (expected HH:MM, 00:00 to 23:59)", value), "value", value), true
 }
 
 // ValidateFlightDates checks rule 7. Both dates are optional; a return date
@@ -179,9 +207,10 @@ func ValidateFlightDates(departure, returnDate string, today time.Time) (dep, re
 		d, err := ParseDate(departure)
 		switch {
 		case err != nil:
-			errs.Add("flight_departure_date", err.Error())
+			errs.Add("flight_departure_date", messages.From(err))
 		case d.Before(today):
-			errs.Add("flight_departure_date", fmt.Sprintf("flight departure %s is in the past", departure))
+			errs.Add("flight_departure_date", messages.New("flight.departure_past",
+				fmt.Sprintf("flight departure %s is in the past", departure), "date", departure))
 		default:
 			dep = &d
 		}
@@ -191,11 +220,14 @@ func ValidateFlightDates(departure, returnDate string, today time.Time) (dep, re
 		r, err := ParseDate(returnDate)
 		switch {
 		case err != nil:
-			errs.Add("flight_return_date", err.Error())
+			errs.Add("flight_return_date", messages.From(err))
 		case departure == "":
-			errs.Add("flight_return_date", "a return date needs a departure date")
+			errs.Add("flight_return_date", messages.New("flight.return_needs_departure",
+				"a return date needs a departure date"))
 		case dep != nil && r.Before(*dep):
-			errs.Add("flight_return_date", fmt.Sprintf("return flight %s is before the departure %s", returnDate, departure))
+			errs.Add("flight_return_date", messages.New("flight.return_before_departure",
+				fmt.Sprintf("return flight %s is before the departure %s", returnDate, departure),
+				"return", returnDate, "departure", departure))
 		default:
 			ret = &r
 		}
@@ -208,12 +240,14 @@ func ValidateFlightDates(departure, returnDate string, today time.Time) (dep, re
 func ValidateFlightAgainstStay(dep, ret *time.Time, checkIn, checkOut time.Time) FieldErrors {
 	errs := FieldErrors{}
 	if dep != nil && dep.After(checkIn) {
-		errs.Add("flight_departure_date", fmt.Sprintf("outbound flight %s departs after the hotel check-in %s",
-			FormatDate(*dep), FormatDate(checkIn)))
+		errs.Add("flight_departure_date", messages.New("flight.departs_after_checkin",
+			fmt.Sprintf("outbound flight %s departs after the hotel check-in %s", FormatDate(*dep), FormatDate(checkIn)),
+			"departure", FormatDate(*dep), "check_in", FormatDate(checkIn)))
 	}
 	if ret != nil && ret.Before(checkOut) {
-		errs.Add("flight_return_date", fmt.Sprintf("return flight %s departs before the hotel check-out %s",
-			FormatDate(*ret), FormatDate(checkOut)))
+		errs.Add("flight_return_date", messages.New("flight.returns_before_checkout",
+			fmt.Sprintf("return flight %s departs before the hotel check-out %s", FormatDate(*ret), FormatDate(checkOut)),
+			"return", FormatDate(*ret), "check_out", FormatDate(checkOut)))
 	}
 	return errs
 }

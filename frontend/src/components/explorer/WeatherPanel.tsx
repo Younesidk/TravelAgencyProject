@@ -13,23 +13,29 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { WeatherReport } from "../../types";
-import { prettyDate, temperature } from "../../lib/format";
+import { useI18n } from "../../i18n";
+import type { Key } from "../../i18n";
+import { monthName, number, prettyDate, temperature } from "../../lib/format";
 import { Badge, Card, Notice } from "../ui";
 
-/** WMO weather code -> icon (the wording comes from the backend). */
-function weatherIcon(code: number): LucideIcon {
-  if (code === 0 || code === 1) return Sun;
-  if (code === 2) return CloudSun;
-  if (code === 3) return Cloud;
-  if (code === 45 || code === 48) return CloudFog;
-  if (code >= 51 && code <= 57) return CloudDrizzle;
-  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return CloudSnow;
-  if (code >= 95) return CloudLightning;
-  if (code >= 61) return CloudRain;
-  return Cloud;
+/** WMO weather code -> icon and translated description. */
+function describe(code: number): { icon: LucideIcon; label: Key } {
+  if (code === 0) return { icon: Sun, label: "weather.code.clear" };
+  if (code === 1) return { icon: Sun, label: "weather.code.mainlyClear" };
+  if (code === 2) return { icon: CloudSun, label: "weather.code.partlyCloudy" };
+  if (code === 3) return { icon: Cloud, label: "weather.code.overcast" };
+  if (code === 45 || code === 48) return { icon: CloudFog, label: "weather.code.fog" };
+  if (code >= 51 && code <= 57) return { icon: CloudDrizzle, label: "weather.code.drizzle" };
+  if (code >= 61 && code <= 67) return { icon: CloudRain, label: "weather.code.rain" };
+  if (code >= 71 && code <= 77) return { icon: CloudSnow, label: "weather.code.snow" };
+  if (code >= 80 && code <= 82) return { icon: CloudRain, label: "weather.code.showers" };
+  if (code === 85 || code === 86) return { icon: CloudSnow, label: "weather.code.snowShowers" };
+  if (code >= 95) return { icon: CloudLightning, label: "weather.code.thunderstorm" };
+  return { icon: Cloud, label: "weather.code.unknown" };
 }
 
 export function WeatherPanel({ weather }: { weather: WeatherReport | null }) {
+  const { t, tp } = useI18n();
   const [selectedDay, setSelectedDay] = useState("");
 
   useEffect(() => {
@@ -40,15 +46,28 @@ export function WeatherPanel({ weather }: { weather: WeatherReport | null }) {
     return (
       <Card className="p-4">
         <h3 className="flex items-center gap-2 font-semibold">
-          <CloudSun className="size-4 text-brand" aria-hidden /> Weather
+          <CloudSun className="size-4 text-brand" aria-hidden /> {t("weather.title")}
         </h3>
-        <p className="mt-2 text-sm text-muted">The weather service did not answer for this search.</p>
+        <p className="mt-2 text-sm text-muted">{t("weather.unavailable")}</p>
       </Card>
     );
   }
 
   const historical = weather.mode === "historical_average";
   const hours = weather.hourly.filter((hour) => hour.time.startsWith(selectedDay));
+  const average = weather.average;
+  const referenceYear = average ? average.reference_start.slice(0, 4) : "";
+  const lastForecastDay = weather.daily[weather.daily.length - 1]?.date ?? "";
+
+  // The texts are built here from the data, so they follow the chosen language.
+  const label = historical && average
+    ? t("weather.historicalLabel", { month: monthName(average.reference_start), year: referenceYear })
+    : t("weather.forecastLabel");
+  const notice = !weather.notice
+    ? ""
+    : historical
+      ? t("weather.historicalNotice", { days: 16, year: referenceYear })
+      : t("weather.forecastLimit", { days: 16, date: prettyDate(lastForecastDay) });
 
   return (
     <Card className="p-4">
@@ -59,26 +78,28 @@ export function WeatherPanel({ weather }: { weather: WeatherReport | null }) {
           ) : (
             <CloudSun className="size-4 text-brand" aria-hidden />
           )}
-          {historical ? "Seasonal weather" : "Weather forecast"}
+          {historical ? t("weather.seasonalTitle") : t("weather.forecastTitle")}
         </h3>
-        <Badge tone={historical ? "warn" : "brand"}>{historical ? "Historical average" : "Forecast"}</Badge>
+        <Badge tone={historical ? "warn" : "brand"}>
+          {historical ? t("weather.historicalBadge") : t("weather.forecastBadge")}
+        </Badge>
       </div>
-      <p className="mt-1 text-[13px] text-muted">{weather.label}</p>
+      <p className="mt-1 text-[13px] text-muted">{label}</p>
 
-      {weather.notice && (
+      {notice && (
         <Notice tone="warn" className="mt-3">
-          {weather.notice}
+          {notice}
         </Notice>
       )}
 
-      {historical && weather.average && (
+      {historical && average && (
         <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <Figure label="Average high" value={temperature(weather.average.avg_temp_max)} />
-          <Figure label="Average low" value={temperature(weather.average.avg_temp_min)} />
-          <Figure label="Total rain" value={`${weather.average.total_precip_mm} mm`} />
+          <Figure label={t("weather.avgHigh")} value={temperature(average.avg_temp_max)} />
+          <Figure label={t("weather.avgLow")} value={temperature(average.avg_temp_min)} />
+          <Figure label={t("weather.totalRain")} value={t("weather.mm", { value: number(average.total_precip_mm, 1) })} />
           <Figure
-            label="Rainy days"
-            value={`${weather.average.rainy_days} of ${weather.average.days_sampled}`}
+            label={t("weather.rainyDays")}
+            value={t("weather.rainyDaysValue", { count: average.rainy_days, total: average.days_sampled })}
           />
         </dl>
       )}
@@ -86,22 +107,22 @@ export function WeatherPanel({ weather }: { weather: WeatherReport | null }) {
       {/* Daily summaries: forecast days are selectable to show their hours. */}
       <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
         {weather.daily.map((day) => {
-          const Icon = weatherIcon(day.weather_code);
+          const { icon: Icon, label: summary } = describe(day.weather_code);
           const selected = !historical && day.date === selectedDay;
           const content = (
             <>
               <span className="text-xs font-medium text-muted">{prettyDate(day.date, true)}</span>
               <Icon className="my-1 size-6 text-brand" aria-hidden />
-              <span className="text-xs text-ink">{day.summary}</span>
-              <span className="mt-1 font-mono text-sm">
+              <span className="text-xs text-ink">{t(summary)}</span>
+              <span className="mt-1 font-mono text-sm" dir="ltr">
                 <span className="font-semibold">{temperature(day.temp_max)}</span>
                 <span className="text-muted"> / {temperature(day.temp_min)}</span>
               </span>
               <span className="mt-0.5 flex items-center gap-1 text-xs text-muted">
                 <Droplets className="size-3" aria-hidden />
                 {day.precip_prob_max !== null
-                  ? `${Math.round(day.precip_prob_max)}%`
-                  : `${day.precip_sum_mm ?? 0} mm`}
+                  ? `${number(day.precip_prob_max)}%`
+                  : t("weather.mm", { value: number(day.precip_sum_mm ?? 0, 1) })}
               </span>
             </>
           );
@@ -130,38 +151,38 @@ export function WeatherPanel({ weather }: { weather: WeatherReport | null }) {
       {!historical && hours.length > 0 && (
         <div className="mt-3">
           <p className="text-[13px] font-medium text-ink">
-            Hour by hour, {prettyDate(selectedDay)}{" "}
-            <span className="font-normal text-muted">(local time, {weather.timezone})</span>
+            {t("weather.hourByHour", { date: prettyDate(selectedDay) })}{" "}
+            <span className="font-normal text-muted">{t("weather.localTimeIn", { zone: weather.timezone })}</span>
           </p>
           <div className="mt-1.5 overflow-x-auto">
             <table className="w-full min-w-max border-separate border-spacing-0 text-center text-xs">
               <tbody>
                 <tr>
-                  <th scope="row" className="sticky left-0 bg-card pr-3 text-left font-medium text-muted">
-                    Hour
+                  <th scope="row" className="sticky start-0 bg-card pe-3 text-start font-medium text-muted">
+                    {t("weather.hour")}
                   </th>
                   {hours.map((hour) => (
-                    <td key={hour.time} className="px-1.5 py-0.5 font-mono text-muted">
+                    <td key={hour.time} className="px-1.5 py-0.5 font-mono text-muted" dir="ltr">
                       {hour.time.slice(11, 13)}h
                     </td>
                   ))}
                 </tr>
                 <tr>
-                  <th scope="row" className="sticky left-0 bg-card pr-3 text-left font-medium text-muted">
-                    Sky
+                  <th scope="row" className="sticky start-0 bg-card pe-3 text-start font-medium text-muted">
+                    {t("weather.sky")}
                   </th>
                   {hours.map((hour) => {
-                    const Icon = weatherIcon(hour.weather_code);
+                    const { icon: Icon, label: summary } = describe(hour.weather_code);
                     return (
-                      <td key={hour.time} className="px-1.5 py-0.5" title={hour.summary}>
-                        <Icon className="mx-auto size-4 text-brand" aria-label={hour.summary} />
+                      <td key={hour.time} className="px-1.5 py-0.5" title={t(summary)}>
+                        <Icon className="mx-auto size-4 text-brand" aria-label={t(summary)} />
                       </td>
                     );
                   })}
                 </tr>
                 <tr>
-                  <th scope="row" className="sticky left-0 bg-card pr-3 text-left font-medium text-muted">
-                    Temp.
+                  <th scope="row" className="sticky start-0 bg-card pe-3 text-start font-medium text-muted">
+                    {t("weather.temperature")}
                   </th>
                   {hours.map((hour) => (
                     <td key={hour.time} className="px-1.5 py-0.5 font-mono font-semibold">
@@ -170,12 +191,12 @@ export function WeatherPanel({ weather }: { weather: WeatherReport | null }) {
                   ))}
                 </tr>
                 <tr>
-                  <th scope="row" className="sticky left-0 bg-card pr-3 text-left font-medium text-muted">
-                    Rain
+                  <th scope="row" className="sticky start-0 bg-card pe-3 text-start font-medium text-muted">
+                    {t("weather.rain")}
                   </th>
                   {hours.map((hour) => (
                     <td key={hour.time} className="px-1.5 py-0.5 font-mono text-muted">
-                      {hour.precip_prob === null ? "n/a" : `${Math.round(hour.precip_prob)}%`}
+                      {hour.precip_prob === null ? "–" : `${number(hour.precip_prob)}%`}
                     </td>
                   ))}
                 </tr>
@@ -183,6 +204,9 @@ export function WeatherPanel({ weather }: { weather: WeatherReport | null }) {
             </table>
           </div>
         </div>
+      )}
+      {historical && average && (
+        <p className="mt-2 text-xs text-muted">{tp("weather.daysSampled", average.days_sampled)}</p>
       )}
     </Card>
   );

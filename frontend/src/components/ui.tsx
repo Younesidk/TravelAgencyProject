@@ -3,6 +3,9 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { CircleAlert, Info, LoaderCircle, Star, TriangleAlert, X } from "lucide-react";
+import { useI18n } from "../i18n";
+import type { Msg } from "../i18n";
+import { translateFieldName } from "../i18n/core";
 
 // ---------------------------------------------------------------------------
 // Button
@@ -130,7 +133,8 @@ export const invalidClass = "border-danger focus:border-danger focus:ring-danger
 
 interface FieldProps {
   label: string;
-  error?: string;
+  /** A validation message (translated here) or an already translated text. */
+  error?: Msg | string;
   hint?: string;
   className?: string;
   /** Receives the id to put on the control and the id of its error text. */
@@ -139,6 +143,7 @@ interface FieldProps {
 
 /** A label, a control, and the validation message under it. */
 export function Field({ label, error, hint, className = "", children }: FieldProps) {
+  const { tm } = useI18n();
   const id = useId();
   const messageId = `${id}-message`;
   return (
@@ -150,7 +155,7 @@ export function Field({ label, error, hint, className = "", children }: FieldPro
       {error ? (
         <p id={messageId} role="alert" className="mt-1 flex items-start gap-1 text-[13px] text-danger">
           <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-          <span>{error}</span>
+          <span>{tm(error)}</span>
         </p>
       ) : hint ? (
         <p id={messageId} className="mt-1 text-[13px] text-muted">
@@ -188,7 +193,8 @@ export function Notice({ tone = "warn", children, className = "" }: { tone?: Ton
 }
 
 /** Lists the field errors a form has no dedicated input for. */
-export function ErrorList({ errors, exclude = [] }: { errors: Record<string, string>; exclude?: string[] }) {
+export function ErrorList({ errors, exclude = [] }: { errors: Record<string, Msg>; exclude?: string[] }) {
+  const { tm } = useI18n();
   const entries = Object.entries(errors).filter(([field]) => !exclude.includes(field));
   if (entries.length === 0) return null;
   return (
@@ -196,7 +202,7 @@ export function ErrorList({ errors, exclude = [] }: { errors: Record<string, str
       <ul className="space-y-0.5">
         {entries.map(([field, message]) => (
           <li key={field}>
-            <span className="font-mono text-xs text-danger">{field}</span> {message}
+            <span className="font-medium text-danger">{translateFieldName(field)}</span> {tm(message)}
           </li>
         ))}
       </ul>
@@ -223,9 +229,10 @@ export function EmptyState({ title, children }: { title: string; children?: Reac
 }
 
 export function Stars({ count }: { count: number }) {
-  if (count <= 0) return <span className="text-xs text-muted">Unrated</span>;
+  const { t, tp } = useI18n();
+  if (count <= 0) return <span className="text-xs text-muted">{t("hotel.unrated")}</span>;
   return (
-    <span className="inline-flex items-center gap-0.5 text-warn" role="img" aria-label={`${count} stars`}>
+    <span className="inline-flex items-center gap-0.5 text-warn" role="img" aria-label={tp("unit.star", count)}>
       {Array.from({ length: count }, (_, index) => (
         <Star key={index} className="size-3.5 fill-current" aria-hidden />
       ))}
@@ -272,6 +279,7 @@ interface ModalProps {
 }
 
 export function Modal({ title, onClose, children, footer, wide = false }: ModalProps) {
+  const { t } = useI18n();
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -311,7 +319,7 @@ export function Modal({ title, onClose, children, footer, wide = false }: ModalP
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close"
+            aria-label={t("common.close")}
             className="rounded p-1 text-muted hover:bg-line/40 hover:text-ink"
           >
             <X className="size-5" aria-hidden />

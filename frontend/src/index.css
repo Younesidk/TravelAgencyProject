@@ -56,6 +56,19 @@
   }
 }
 
+/* Arabic: a font stack that has Arabic glyphs, including for headings
+   (the serif display font has none). Latin codes keep their own fonts. */
+:lang(ar) body,
+:lang(ar) h1,
+:lang(ar) h2,
+:lang(ar) .font-display {
+  font-family: "Segoe UI", "Noto Naskh Arabic", "Noto Sans Arabic", Tahoma, "Geeza Pro", sans-serif;
+}
+
+:lang(ar) body {
+  font-size: 16px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation-duration: 0.01ms !important;

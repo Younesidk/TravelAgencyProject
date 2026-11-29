@@ -93,6 +93,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"travelagency/internal/clients"
+	"travelagency/internal/messages"
 	"travelagency/internal/models"
 )
 
@@ -188,7 +189,7 @@ type TripResult struct {
 	Activities  []ActivityView         `json:"activities"`
 	Events      []ActivityView         `json:"events"`
 	Cache       CacheFlags             `json:"cache"`
-	Notices     []string               `json:"notices"`
+	Notices     []messages.Message     `json:"notices"`
 }
 
 // SearchTrip runs flow A described at the top of this file.
@@ -205,10 +206,10 @@ func (o *TripOrchestrator) SearchTrip(ctx context.Context, p SearchParams) (*Tri
 		Activities:  []ActivityView{},
 		Events:      []ActivityView{},
 		Cache:       CacheFlags{Destination: destCached},
-		Notices:     []string{},
+		Notices:     []messages.Message{},
 	}
-	if destNotice != "" {
-		result.Notices = append(result.Notices, destNotice)
+	if destNotice != nil {
+		result.Notices = append(result.Notices, *destNotice)
 	}
 
 	// Steps 2 to 6 only depend on the destination: run them side by side.
@@ -217,14 +218,10 @@ func (o *TripOrchestrator) SearchTrip(ctx context.Context, p SearchParams) (*Tri
 		wg sync.WaitGroup
 		mu sync.Mutex
 	)
-	addNotices := func(notices ...string) {
+	addNotices := func(notices ...messages.Message) {
 		mu.Lock()
 		defer mu.Unlock()
-		for _, n := range notices {
-			if n != "" {
-				result.Notices = append(result.Notices, n)
-			}
-		}
+		result.Notices = append(result.Notices, notices...)
 	}
 	run := func(step func()) {
 		wg.Add(1)
@@ -237,7 +234,7 @@ func (o *TripOrchestrator) SearchTrip(ctx context.Context, p SearchParams) (*Tri
 	run(func() { // Step 2: local time <- destination lat/lon
 		local, err := o.timeAPI.LocalTime(ctx, dest.Lat, dest.Lon)
 		if err != nil {
-			addNotices("Local time unavailable: " + err.Error())
+			addNotices(messages.New("time.unavailable", "Local time unavailable: "+err.Error(), "error", err.Error()))
 			return
 		}
 		result.LocalTime = local
@@ -246,7 +243,7 @@ func (o *TripOrchestrator) SearchTrip(ctx context.Context, p SearchParams) (*Tri
 	run(func() { // Step 3: weather <- destination lat/lon + trip dates
 		report, err := o.weather.TripWeather(ctx, dest.Lat, dest.Lon, p.CheckIn, p.CheckOut, p.Today)
 		if err != nil {
-			addNotices("Weather unavailable: " + err.Error())
+			addNotices(messages.New("weather.unavailable", "Weather unavailable: "+err.Error(), "error", err.Error()))
 			return
 		}
 		result.Weather = report
@@ -278,7 +275,7 @@ func (o *TripOrchestrator) SearchTrip(ctx context.Context, p SearchParams) (*Tri
 		o.db.Model(dest).Update("timezone", dest.Timezone)
 	}
 
-	sort.Strings(result.Notices)
+	sort.SliceStable(result.Notices, func(i, j int) bool { return result.Notices[i].Code < result.Notices[j].Code })
 	return result, nil
 }
 
@@ -288,7 +285,7 @@ func (o *TripOrchestrator) SearchTrip(ctx context.Context, p SearchParams) (*Tri
 
 // ResolveDestination returns the destination row for a city name, calling a
 // geocoding API only when the city is not in SQLite yet (or when force is set).
-func (o *TripOrchestrator) ResolveDestination(ctx context.Context, query string, force bool) (dest *models.Destination, cached bool, notice string, err error) {
+func (o *TripOrchestrator) ResolveDestination(ctx context.Context, query string, force bool) (dest *models.Destination, cached bool, notice *messages.Message, err error) {
 	key := normalizeKey(query)
 
 	var existing models.Destination
@@ -300,9 +297,9 @@ func (o *TripOrchestrator) ResolveDestination(ctx context.Context, query string,
 			api, file = "Open-Meteo Geocoding", "weather_client.go"
 		}
 		o.log.RecordCacheHit(ctx, api, file, "destinations", fmt.Sprintf("text=%q", query))
-		return &existing, true, "", nil
+		return &existing, true, nil, nil
 	case lookup.Error != nil && !errors.Is(lookup.Error, gorm.ErrRecordNotFound):
-		return nil, false, "", fmt.Errorf("read destinations: %w", lookup.Error)
+		return nil, false, nil, fmt.Errorf("read destinations: %w", lookup.Error)
 	}
 
 	// Cache miss: geocode. Geoapify is preferred; Open-Meteo Geocoding keeps
@@ -311,15 +308,19 @@ func (o *TripOrchestrator) ResolveDestination(ctx context.Context, query string,
 	if o.geoapify.Configured() {
 		geo, err = o.geoapify.Geocode(ctx, query)
 		if err != nil && !errors.Is(err, clients.ErrNoMatch) {
-			notice = "Geoapify Geocoding failed (" + err.Error() + "); Open-Meteo Geocoding was used instead."
+			m := messages.New("geocoding.geoapify_failed",
+				"Geoapify Geocoding failed ("+err.Error()+"); Open-Meteo Geocoding was used instead.", "error", err.Error())
+			notice = &m
 			geo, err = o.weather.GeocodeCity(ctx, query)
 		}
 	} else {
-		notice = "GEOAPIFY_API_KEY is not set: the city was located with Open-Meteo Geocoding instead of Geoapify."
+		m := messages.New("geocoding.no_geoapify_key",
+			"GEOAPIFY_API_KEY is not set: the city was located with Open-Meteo Geocoding instead of Geoapify.")
+		notice = &m
 		geo, err = o.weather.GeocodeCity(ctx, query)
 	}
 	if err != nil {
-		return nil, false, "", err
+		return nil, false, nil, err
 	}
 
 	// The same city can be reached by different spellings ("paris",
@@ -327,7 +328,7 @@ func (o *TripOrchestrator) ResolveDestination(ctx context.Context, query string,
 	var row models.Destination
 	find := o.db.Where("name = ? AND country = ?", geo.Name, geo.Country).First(&row)
 	if find.Error != nil && !errors.Is(find.Error, gorm.ErrRecordNotFound) {
-		return nil, false, "", fmt.Errorf("read destinations: %w", find.Error)
+		return nil, false, nil, fmt.Errorf("read destinations: %w", find.Error)
 	}
 	row.Name, row.Country = geo.Name, geo.Country
 	row.NameKey = normalizeKey(geo.Name)
@@ -340,7 +341,7 @@ func (o *TripOrchestrator) ResolveDestination(ctx context.Context, query string,
 		row.SearchKey = key
 	}
 	if err := o.db.Save(&row).Error; err != nil {
-		return nil, false, "", fmt.Errorf("save destination: %w", err)
+		return nil, false, nil, fmt.Errorf("save destination: %w", err)
 	}
 	return &row, false, notice, nil
 }
@@ -349,7 +350,7 @@ func (o *TripOrchestrator) ResolveDestination(ctx context.Context, query string,
 // Step 4: hotels (cache-aside on `hotels`)
 // =============================================================================
 
-func (o *TripOrchestrator) hotelsFor(ctx context.Context, dest *models.Destination, radiusM, minStars int, force bool) ([]HotelView, bool, []string) {
+func (o *TripOrchestrator) hotelsFor(ctx context.Context, dest *models.Destination, radiusM, minStars int, force bool) ([]HotelView, bool, []messages.Message) {
 	cacheKey := fmt.Sprintf("hotels|dest=%d|radius=%d|min_stars=%d", dest.ID, radiusM, minStars)
 	params := fmt.Sprintf("destination=%s radius=%dm min_stars=%d", dest.Name, radiusM, minStars)
 
@@ -382,13 +383,13 @@ func (o *TripOrchestrator) hotelsFor(ctx context.Context, dest *models.Destinati
 	}
 	wg.Wait()
 
-	notices := providerNotices("hotels", o.geoapify.Configured(), true, errOverpass, errGeoapfy)
+	notices := providerNotices("hotels", "", o.geoapify.Configured(), true, errOverpass, errGeoapfy)
 	atLeastOneAnswered := errOverpass == nil || (o.geoapify.Configured() && errGeoapfy == nil)
 
 	if atLeastOneAnswered {
 		pois := mergePOIs(fromOverpass, fromGeo)
 		if err := o.upsertHotels(dest.ID, pois); err != nil {
-			notices = append(notices, "Hotels could not be saved to SQLite: "+err.Error())
+			notices = append(notices, messages.New("db.save_failed", "Hotels could not be saved to SQLite: "+err.Error(), "kind", "hotels", "error", err.Error()))
 		} else {
 			o.markSynced(cacheKey, dest, len(pois))
 		}
@@ -398,7 +399,7 @@ func (o *TripOrchestrator) hotelsFor(ctx context.Context, dest *models.Destinati
 	// Every provider failed: serve what SQLite already has, even if old.
 	stale := o.loadHotels(dest, radiusM, minStars, ServedFromCache)
 	if len(stale) > 0 {
-		notices = append(notices, "Showing hotels saved earlier in SQLite because no provider answered.")
+		notices = append(notices, messages.New("places.stale", "Showing hotels saved earlier in SQLite because no provider answered.", "kind", "hotels"))
 	}
 	return stale, len(stale) > 0, notices
 }
@@ -466,7 +467,7 @@ func (o *TripOrchestrator) loadHotels(dest *models.Destination, radiusM, minStar
 // Step 5: activities (cache-aside on `activities`)
 // =============================================================================
 
-func (o *TripOrchestrator) activitiesFor(ctx context.Context, dest *models.Destination, radiusM int, category string, force bool) ([]ActivityView, bool, []string) {
+func (o *TripOrchestrator) activitiesFor(ctx context.Context, dest *models.Destination, radiusM int, category string, force bool) ([]ActivityView, bool, []messages.Message) {
 	cacheKey := fmt.Sprintf("activities|dest=%d|category=%s|radius=%d", dest.ID, category, radiusM)
 	params := fmt.Sprintf("destination=%s category=%s radius=%dm", dest.Name, category, radiusM)
 
@@ -497,13 +498,13 @@ func (o *TripOrchestrator) activitiesFor(ctx context.Context, dest *models.Desti
 	}
 	wg.Wait()
 
-	notices := providerNotices(category+" activities", o.geoapify.Configured(), false, errOverpass, errGeoapfy)
+	notices := providerNotices("activities", category, o.geoapify.Configured(), false, errOverpass, errGeoapfy)
 	atLeastOneAnswered := errOverpass == nil || (o.geoapify.Configured() && errGeoapfy == nil)
 
 	if atLeastOneAnswered {
 		pois := mergePOIs(fromOverpass, fromGeo)
 		if err := o.upsertActivities(dest.ID, pois); err != nil {
-			notices = append(notices, "Activities could not be saved to SQLite: "+err.Error())
+			notices = append(notices, messages.New("db.save_failed", "Activities could not be saved to SQLite: "+err.Error(), "kind", "activities", "error", err.Error()))
 		} else {
 			o.markSynced(cacheKey, dest, len(pois))
 		}
@@ -512,7 +513,7 @@ func (o *TripOrchestrator) activitiesFor(ctx context.Context, dest *models.Desti
 
 	stale := o.loadActivities(dest, radiusM, category, ServedFromCache)
 	if len(stale) > 0 {
-		notices = append(notices, "Showing activities saved earlier in SQLite because no provider answered.")
+		notices = append(notices, messages.New("places.stale", "Showing activities saved earlier in SQLite because no provider answered.", "kind", "activities"))
 	}
 	return stale, len(stale) > 0, notices
 }
@@ -569,7 +570,7 @@ func (o *TripOrchestrator) loadActivities(dest *models.Destination, radiusM int,
 // Step 6: events of the travel month (cache-aside on `activities`)
 // =============================================================================
 
-func (o *TripOrchestrator) eventsFor(ctx context.Context, dest *models.Destination, checkIn time.Time, force bool) ([]ActivityView, bool, []string) {
+func (o *TripOrchestrator) eventsFor(ctx context.Context, dest *models.Destination, checkIn time.Time, force bool) ([]ActivityView, bool, []messages.Message) {
 	month := checkIn.Format("2006-01")
 	cacheKey := fmt.Sprintf("events|dest=%d|month=%s", dest.ID, month)
 	params := fmt.Sprintf("destination=%s month=%s", dest.Name, month)
@@ -581,15 +582,14 @@ func (o *TripOrchestrator) eventsFor(ctx context.Context, dest *models.Destinati
 
 	if !o.tavily.Configured() {
 		cached := o.loadEvents(dest, month, ServedFromCache)
-		return cached, len(cached) > 0, []string{
-			"TAVILY_API_KEY is not set: local events for the travel month cannot be searched. Add the key to backend/.env to enable them.",
-		}
+		return cached, len(cached) > 0, []messages.Message{messages.New("events.no_tavily_key",
+			"TAVILY_API_KEY is not set: local events for the travel month cannot be searched. Add the key to backend/.env to enable them.")}
 	}
 
 	results, err := o.tavily.SearchEvents(ctx, dest.Name, dest.Country, checkIn.Month(), checkIn.Year())
 	if err != nil {
 		cached := o.loadEvents(dest, month, ServedFromCache)
-		return cached, len(cached) > 0, []string{"Tavily events search failed: " + err.Error()}
+		return cached, len(cached) > 0, []messages.Message{messages.New("events.failed", "Tavily events search failed: "+err.Error(), "error", err.Error())}
 	}
 
 	rows := make([]models.Activity, 0, len(results))
@@ -618,7 +618,7 @@ func (o *TripOrchestrator) eventsFor(ctx context.Context, dest *models.Destinati
 			DoUpdates: clause.AssignmentColumns([]string{"name", "website", "description", "updated_at"}),
 		}).Create(&rows).Error
 		if err != nil {
-			return []ActivityView{}, false, []string{"Events could not be saved to SQLite: " + err.Error()}
+			return []ActivityView{}, false, []messages.Message{messages.New("db.save_failed", "Events could not be saved to SQLite: "+err.Error(), "kind", "events", "error", err.Error())}
 		}
 	}
 	o.markSynced(cacheKey, dest, len(rows))
@@ -644,10 +644,10 @@ func (o *TripOrchestrator) loadEvents(dest *models.Destination, month, servedFro
 
 // EnrichResult is the answer to an enrichment request.
 type EnrichResult struct {
-	Hotel  *models.Hotel `json:"hotel"`
-	Cached bool          `json:"cached"`
-	Steps  []string      `json:"steps"`
-	Notice string        `json:"notice"`
+	Hotel  *models.Hotel      `json:"hotel"`
+	Cached bool               `json:"cached"`
+	Steps  []messages.Message `json:"steps"`
+	Notice *messages.Message  `json:"notice"`
 }
 
 // EnrichHotel completes a hotel row with data from its official website.
@@ -666,7 +666,11 @@ func (o *TripOrchestrator) EnrichHotel(ctx context.Context, hotelID uint, force 
 		}
 		return nil, err
 	}
-	result := &EnrichResult{Hotel: &hotel, Steps: []string{}}
+	result := &EnrichResult{Hotel: &hotel, Steps: []messages.Message{}}
+	step := func(code, text string, kv ...string) {
+		result.Steps = append(result.Steps, messages.New(code, text, kv...))
+	}
+	notice := func(code, text string, kv ...string) { m := messages.New(code, text, kv...); result.Notice = &m }
 
 	// CACHE HIT: enriched recently, nothing to call.
 	if !force && hotel.EnrichedAt != nil && time.Since(*hotel.EnrichedAt) < enrichmentTTL {
@@ -674,7 +678,7 @@ func (o *TripOrchestrator) EnrichHotel(ctx context.Context, hotelID uint, force 
 		o.log.RecordCacheHit(ctx, "Tavily Search", "tavily_client.go", "hotels", params)
 		o.log.RecordCacheHit(ctx, "HTML Scraper (goquery)", "scraper_client.go", "hotels", params)
 		result.Cached = true
-		result.Steps = append(result.Steps, "SQLite: already enriched on "+hotel.EnrichedAt.Format("2006-01-02 15:04")+", no API call")
+		step("enrich.cached", "SQLite: already enriched on "+hotel.EnrichedAt.Format("2006-01-02 15:04")+", no API call", "date", hotel.EnrichedAt.Format("2006-01-02 15:04"))
 		return result, nil
 	}
 
@@ -693,8 +697,8 @@ func (o *TripOrchestrator) EnrichHotel(ctx context.Context, hotelID uint, force 
 			return nil, err
 		}
 		if found == "" {
-			result.Steps = append(result.Steps, "Tavily: no official website found")
-			result.Notice = "Tavily found no official website for this hotel, so there was nothing to scrape. You can type a website in the Hotels Database Manager and enrich again."
+			step("enrich.tavily_none", "Tavily: no official website found")
+			notice("enrich.no_website", "Tavily found no official website for this hotel, so there was nothing to scrape. You can type a website in the Hotels Database Manager and enrich again.")
 			return result, nil
 		}
 		website = found
@@ -702,16 +706,16 @@ func (o *TripOrchestrator) EnrichHotel(ctx context.Context, hotelID uint, force 
 		if err := o.db.Model(&models.Hotel{}).Where("id = ?", hotel.ID).Update("website", found).Error; err != nil {
 			return nil, fmt.Errorf("save website: %w", err)
 		}
-		result.Steps = append(result.Steps, "Tavily: official website found, saved to hotels.website")
+		step("enrich.tavily_found", "Tavily: official website found, saved to hotels.website")
 	} else {
-		result.Steps = append(result.Steps, "SQLite: website already known, Tavily not called")
+		step("enrich.website_known", "SQLite: website already known, Tavily not called")
 	}
 
 	// Step 3: read the website (scraper).
 	scraped, err := o.scraper.ScrapeHotelSite(ctx, website)
 	if err != nil {
-		result.Steps = append(result.Steps, "Scraper: failed")
-		result.Notice = "The website could not be read: " + err.Error()
+		step("enrich.scraper_failed", "Scraper: failed")
+		notice("enrich.read_failed", "The website could not be read: "+err.Error(), "error", err.Error())
 		return result, nil
 	}
 
@@ -745,9 +749,9 @@ func (o *TripOrchestrator) EnrichHotel(ctx context.Context, hotelID uint, force 
 		return nil, err
 	}
 	if len(fields) == 0 {
-		result.Steps = append(result.Steps, "Scraper: page read, no new field found")
+		step("enrich.scraper_nothing", "Scraper: page read, no new field found")
 	} else {
-		result.Steps = append(result.Steps, "Scraper: page read, updated "+strings.Join(fields, ", "))
+		step("enrich.scraper_updated", "Scraper: page read, updated "+strings.Join(fields, ", "), "fields", strings.Join(fields, ", "))
 	}
 	return result, nil
 }
@@ -776,17 +780,17 @@ type RouteLeg struct {
 	DurationS    *float64 `json:"duration_s"`
 	// Source is "geoapify" for a real route, "straight_line" for the
 	// great-circle distance computed when Geoapify is unavailable.
-	Source       string `json:"source"`
-	Approximated bool   `json:"approximated"`
-	Error        string `json:"error"`
+	Source       string            `json:"source"`
+	Approximated bool              `json:"approximated"`
+	Error        *messages.Message `json:"error"`
 }
 
 // RouteResult is the answer to a route calculation.
 type RouteResult struct {
-	Hotel  *models.Hotel `json:"hotel"`
-	Mode   string        `json:"mode"`
-	Legs   []RouteLeg    `json:"legs"`
-	Notice string        `json:"notice"`
+	Hotel  *models.Hotel     `json:"hotel"`
+	Mode   string            `json:"mode"`
+	Legs   []RouteLeg        `json:"legs"`
+	Notice *messages.Message `json:"notice"`
 }
 
 // CalculateRoutes computes the route from a hotel to each selected activity.
@@ -801,7 +805,7 @@ func (o *TripOrchestrator) CalculateRoutes(ctx context.Context, hotelID uint, ac
 		return nil, err
 	}
 	if hotel.Lat == 0 && hotel.Lon == 0 {
-		return nil, &ConflictError{Message: "this hotel has no coordinates: set its latitude and longitude in the Hotels Database Manager first"}
+		return nil, conflict("hotel.no_coordinates", "this hotel has no coordinates: set its latitude and longitude in the Hotels Database Manager first")
 	}
 
 	var activities []models.Activity
@@ -814,15 +818,17 @@ func (o *TripOrchestrator) CalculateRoutes(ctx context.Context, hotelID uint, ac
 
 	result := &RouteResult{Hotel: &hotel, Mode: mode, Legs: make([]RouteLeg, 0, len(activities))}
 	if !o.geoapify.Configured() {
-		result.Notice = "GEOAPIFY_API_KEY is not set: road distances and travel times need Geoapify Routing. " +
-			"The straight-line distance is shown instead; add the key to backend/.env for real routes."
+		m := messages.New("routes.no_geoapify_key", "GEOAPIFY_API_KEY is not set: road distances and travel times need Geoapify Routing. "+
+			"The straight-line distance is shown instead; add the key to backend/.env for real routes.")
+		result.Notice = &m
 	}
 
 	for _, a := range activities {
 		leg := RouteLeg{ActivityID: a.ID, ActivityName: a.Name, Mode: mode}
 		switch {
 		case a.Category == "event":
-			leg.Error = "events found on the web have no exact location"
+			m := messages.New("routes.event_no_location", "events found on the web have no exact location")
+			leg.Error = &m
 		case !o.geoapify.Configured():
 			leg.Source = "straight_line"
 			d := clients.HaversineMeters(hotel.Lat, hotel.Lon, a.Lat, a.Lon)
@@ -830,7 +836,8 @@ func (o *TripOrchestrator) CalculateRoutes(ctx context.Context, hotelID uint, ac
 		default:
 			route, err := o.geoapify.Route(ctx, hotel.Lat, hotel.Lon, a.Lat, a.Lon, mode)
 			if err != nil {
-				leg.Error = err.Error()
+				m := messages.From(err)
+				leg.Error = &m
 			} else {
 				leg.Source = "geoapify"
 				leg.DistanceM, leg.DurationS = &route.DistanceM, &route.DurationS
@@ -900,18 +907,29 @@ func mergePOIs(fromOverpass, fromGeoapify []clients.POI) []clients.POI {
 // providerNotices explains, in the search answer, which place provider
 // failed or was skipped. explainMissingKey is set by one caller only, so a
 // search mentions the missing Geoapify key once.
-func providerNotices(what string, geoapifyConfigured, explainMissingKey bool, errOverpass, errGeoapify error) []string {
-	var notices []string
+//
+// kind is "hotels" or "activities"; category is the activity category, if any.
+func providerNotices(kind, category string, geoapifyConfigured, explainMissingKey bool, errOverpass, errGeoapify error) []messages.Message {
+	what := kind
+	if category != "" {
+		what = category + " " + kind
+	}
+	var notices []messages.Message
 	if errOverpass != nil {
-		notices = append(notices, fmt.Sprintf("Overpass could not return %s (%v).", what, errOverpass))
+		notices = append(notices, messages.New("places.overpass_failed",
+			fmt.Sprintf("Overpass could not return %s (%v).", what, errOverpass),
+			"kind", kind, "category", category, "error", errOverpass.Error()))
 	}
 	switch {
 	case !geoapifyConfigured && explainMissingKey:
-		notices = append(notices, "GEOAPIFY_API_KEY is not set: hotels and activities come from Overpass only. Add the key to backend/.env to also query Geoapify Places.")
+		notices = append(notices, messages.New("places.no_geoapify_key",
+			"GEOAPIFY_API_KEY is not set: hotels and activities come from Overpass only. Add the key to backend/.env to also query Geoapify Places."))
 	case !geoapifyConfigured:
 		// explained once by the hotels step
 	case errGeoapify != nil:
-		notices = append(notices, fmt.Sprintf("Geoapify Places could not return %s (%v).", what, errGeoapify))
+		notices = append(notices, messages.New("places.geoapify_failed",
+			fmt.Sprintf("Geoapify Places could not return %s (%v).", what, errGeoapify),
+			"kind", kind, "category", category, "error", errGeoapify.Error()))
 	}
 	return notices
 }

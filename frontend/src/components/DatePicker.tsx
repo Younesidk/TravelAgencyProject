@@ -17,35 +17,24 @@ import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { CalendarDays, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useApp } from "../state/AppContext";
+import { useI18n } from "../i18n";
+import type { Msg } from "../i18n";
 import { formatDate, parseDate, todayISO } from "../validation/dateSchemas";
 import { Field, invalidClass } from "./ui";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const POPOVER_WIDTH = 296;
-const WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
-const MONTH_FORMAT = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
-const BUTTON_FORMAT = new Intl.DateTimeFormat("en-GB", {
-  weekday: "short",
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  timeZone: "UTC",
-});
-const DAY_LABEL_FORMAT = new Intl.DateTimeFormat("en-GB", {
-  weekday: "long",
-  day: "numeric",
-  month: "long",
-  year: "numeric",
-  timeZone: "UTC",
-});
+// Formats follow the language (en-GB, fr-FR, ar-DZ); see i18n/core.ts.
+const formatter = (locale: string, options: Intl.DateTimeFormatOptions) =>
+  new Intl.DateTimeFormat(locale, { timeZone: "UTC", ...options });
 
 interface DateFieldProps {
   label: string;
   /** "YYYY-MM-DD", or "" when nothing is chosen. */
   value: string;
   onChange: (value: string) => void;
-  error?: string;
+  error?: Msg | string;
   hint?: string;
   /** First and last selectable days ("YYYY-MM-DD"). */
   min?: string;
@@ -70,6 +59,7 @@ export function DateField({
   className,
 }: DateFieldProps) {
   const { clientValidation } = useApp();
+  const { t, info } = useI18n();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
@@ -97,13 +87,15 @@ export function DateField({
             aria-invalid={invalid}
             aria-describedby={describedBy}
             onClick={() => setOpen((current) => !current)}
-            className={`flex h-10 w-full items-center gap-2 rounded-md border border-line-strong bg-white px-3 text-left text-sm text-ink hover:border-brand/60 focus:border-brand focus:ring-2 focus:ring-brand/20 focus:outline-none ${
+            className={`flex h-10 w-full items-center gap-2 rounded-md border border-line-strong bg-white px-3 text-start text-sm text-ink hover:border-brand/60 focus:border-brand focus:ring-2 focus:ring-brand/20 focus:outline-none ${
               invalid ? invalidClass : ""
             } ${open ? "border-brand ring-2 ring-brand/20" : ""}`}
           >
             <CalendarDays className="size-4 shrink-0 text-brand" aria-hidden />
             <span className={`truncate ${selected === null ? "text-muted/80" : ""}`}>
-              {selected === null ? "Choose a date" : BUTTON_FORMAT.format(selected)}
+              {selected === null
+                ? t("date.choose")
+                : formatter(info.locale, { weekday: "short", day: "numeric", month: "short", year: "numeric" }).format(selected)}
             </span>
           </button>
           {open && (
@@ -177,7 +169,11 @@ function CalendarPopover({
   onClear,
   onClose,
 }: CalendarPopoverProps) {
+  const { t, info } = useI18n();
+  const rtl = info.dir === "rtl";
   const today = parseDate(todayISO())!;
+  /** Position of a day in its week row, 0 = first column (Monday, or Saturday in Arabic). */
+  const column = (day: number) => (new Date(day).getUTCDay() - info.weekStart + 7) % 7;
   const isAllowed = (day: number) =>
     (bounds.min === null || day >= bounds.min) && (bounds.max === null || day <= bounds.max);
 
@@ -199,9 +195,11 @@ function CalendarPopover({
     const height = popover.offsetHeight;
     const below = rect.bottom + 6;
     const top = below + height > window.innerHeight - 8 && rect.top - height - 6 > 8 ? rect.top - height - 6 : below;
-    const left = Math.min(Math.max(8, rect.left), window.innerWidth - POPOVER_WIDTH - 8);
+    // Aligned on the field's start edge: its left side, or its right side in Arabic.
+    const start = rtl ? rect.right - POPOVER_WIDTH : rect.left;
+    const left = Math.min(Math.max(8, start), window.innerWidth - POPOVER_WIDTH - 8);
     setPosition({ top, left });
-  }, [anchor]);
+  }, [anchor, rtl]);
 
   useLayoutEffect(() => {
     place();
@@ -236,14 +234,15 @@ function CalendarPopover({
 
   const onKeyDown = (event: ReactKeyboardEvent) => {
     const keys: Record<string, () => void> = {
-      ArrowLeft: () => move(focused - DAY_MS),
-      ArrowRight: () => move(focused + DAY_MS),
+      // In right-to-left the calendar is mirrored, so the arrows are too.
+      ArrowLeft: () => move(focused + (rtl ? DAY_MS : -DAY_MS)),
+      ArrowRight: () => move(focused + (rtl ? -DAY_MS : DAY_MS)),
       ArrowUp: () => move(focused - 7 * DAY_MS),
       ArrowDown: () => move(focused + 7 * DAY_MS),
       PageUp: () => move(addMonths(focused, -1)),
       PageDown: () => move(addMonths(focused, 1)),
-      Home: () => move(focused - ((new Date(focused).getUTCDay() + 6) % 7) * DAY_MS),
-      End: () => move(focused + (6 - ((new Date(focused).getUTCDay() + 6) % 7)) * DAY_MS),
+      Home: () => move(focused - column(focused) * DAY_MS),
+      End: () => move(focused + (6 - column(focused)) * DAY_MS),
       Escape: () => onClose(true),
     };
     const action = keys[event.key];
@@ -255,10 +254,14 @@ function CalendarPopover({
     action();
   };
 
-  // 6 weeks of 7 days, starting on the Monday on or before the 1st.
-  const firstWeekday = (new Date(month).getUTCDay() + 6) % 7;
-  const gridStart = month - firstWeekday * DAY_MS;
+  // 6 weeks of 7 days, starting on the first day of the week on or before the 1st.
+  const gridStart = month - column(month) * DAY_MS;
   const days = Array.from({ length: 42 }, (_, index) => gridStart + index * DAY_MS);
+  // Arabic "short" weekday names are the full words (الخميس), too wide for a
+  // calendar column: Arabic calendars use the one-letter form instead.
+  const weekdayFormat = formatter(info.locale, { weekday: info.code === "ar" ? "narrow" : "short" });
+  const weekdays = days.slice(0, 7).map((day) => ({ key: day, short: weekdayFormat.format(day) }));
+  const dayLabelFormat = formatter(info.locale, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   const monthIndex = new Date(month).getUTCMonth();
 
   const highlightFrom = highlight ? parseDate(highlight.from) : null;
@@ -272,7 +275,7 @@ function CalendarPopover({
       ref={popoverRef}
       role="dialog"
       aria-modal="false"
-      aria-label={`${label}: choose a date`}
+      aria-label={`${label}: ${t("date.choose")}`}
       onKeyDown={onKeyDown}
       style={{
         position: "fixed",
@@ -287,29 +290,29 @@ function CalendarPopover({
           type="button"
           onClick={() => move(addMonths(focused, -1))}
           disabled={!previousMonthAllowed}
-          aria-label="Previous month"
+          aria-label={t("date.previousMonth")}
           className="rounded p-1.5 text-muted hover:bg-line/40 hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent"
         >
-          <ChevronLeft className="size-4" aria-hidden />
+          <ChevronLeft className="size-4 rtl:-scale-x-100" aria-hidden />
         </button>
         <p className="font-display text-base font-semibold text-ink" aria-live="polite">
-          {MONTH_FORMAT.format(month)}
+          {formatter(info.locale, { month: "long", year: "numeric" }).format(month)}
         </p>
         <button
           type="button"
           onClick={() => move(addMonths(focused, 1))}
           disabled={!nextMonthAllowed}
-          aria-label="Next month"
+          aria-label={t("date.nextMonth")}
           className="rounded p-1.5 text-muted hover:bg-line/40 hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent"
         >
-          <ChevronRight className="size-4" aria-hidden />
+          <ChevronRight className="size-4 rtl:-scale-x-100" aria-hidden />
         </button>
       </div>
 
       <div role="grid" className="grid grid-cols-7 gap-y-0.5 text-center">
-        {WEEKDAYS.map((weekday) => (
-          <div key={weekday} role="columnheader" className="pb-1 text-xs font-medium text-muted">
-            {weekday}
+        {weekdays.map((weekday) => (
+          <div key={weekday.key} role="columnheader" className="truncate pb-1 text-xs font-medium text-muted">
+            {weekday.short}
           </div>
         ))}
         {days.map((day) => {
@@ -340,8 +343,8 @@ function CalendarPopover({
               disabled={!allowed}
               aria-selected={isSelected}
               aria-current={isToday ? "date" : undefined}
-              aria-label={`${DAY_LABEL_FORMAT.format(day)}${allowed ? "" : ", not available"}`}
-              title={allowed ? undefined : "Not allowed by the date rules"}
+              aria-label={allowed ? dayLabelFormat.format(day) : `${dayLabelFormat.format(day)}, ${t("date.notAvailable")}`}
+              title={allowed ? undefined : t("date.blockedByRules")}
               onClick={() => onSelect(day)}
               className={`relative mx-auto flex size-9 items-center justify-center rounded-md font-mono text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand ${tone}`}
             >
@@ -360,7 +363,7 @@ function CalendarPopover({
           onClick={() => (isAllowed(today) ? onSelect(today) : move(today))}
           className="rounded px-2 py-1 text-[13px] font-medium text-brand hover:bg-brand-soft"
         >
-          Today
+          {t("date.today")}
         </button>
         <div className="flex gap-1">
           {clearable && (
@@ -370,7 +373,7 @@ function CalendarPopover({
               className="flex items-center gap-1 rounded px-2 py-1 text-[13px] text-muted hover:bg-line/40 hover:text-ink"
             >
               <X className="size-3.5" aria-hidden />
-              Clear
+              {t("date.clear")}
             </button>
           )}
           <button
@@ -378,7 +381,7 @@ function CalendarPopover({
             onClick={() => onClose(true)}
             className="rounded px-2 py-1 text-[13px] text-muted hover:bg-line/40 hover:text-ink"
           >
-            Close
+            {t("common.close")}
           </button>
         </div>
       </div>

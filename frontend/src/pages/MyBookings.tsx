@@ -14,8 +14,11 @@ import {
   staySchema,
 } from "../validation/dateSchemas";
 import { useApp } from "../state/AppContext";
-import { money, plural, prettyDate } from "../lib/format";
+import { msg, useI18n } from "../i18n";
+import type { Msg } from "../i18n";
+import { money, number, prettyDate } from "../lib/format";
 import { FlightFieldset } from "../components/FlightFieldset";
+import { categoryKey, TimeField } from "../components/explorer/ActivityList";
 import {
   Badge,
   Button,
@@ -35,14 +38,15 @@ import { DateField } from "../components/DatePicker";
 
 export default function MyBookings({ active }: { active: boolean }) {
   const { dataVersion, bumpDataVersion } = useApp();
+  const { t, tm } = useI18n();
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Msg | null>(null);
   const [editing, setEditing] = useState<Booking | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
-    setError("");
+    setError(null);
     try {
       setBookings(await api.bookings.list());
     } catch (caught) {
@@ -64,30 +68,28 @@ export default function MyBookings({ active }: { active: boolean }) {
     <div className="space-y-5">
       <Card>
         <SectionHeader
-          title="My Bookings"
+          title={t("bookings.title")}
           icon={<Luggage className="size-5 text-brand" aria-hidden />}
-          description="Rows of the bookings table. Editing the dates runs every date rule again, including on the activities already scheduled."
+          description={t("bookings.description")}
           actions={
             <Button size="sm" onClick={load} loading={loading} icon={<RefreshCw className="size-4" aria-hidden />}>
-              Reload
+              {t("common.reload")}
             </Button>
           }
         />
         {error && (
           <div className="p-4">
-            <Notice tone="danger">{error}</Notice>
+            <Notice tone="danger">{tm(error)}</Notice>
           </div>
         )}
         {loading && bookings.length === 0 && (
           <div className="p-4">
-            <Spinner label="Loading bookings" />
+            <Spinner label={t("bookings.loading")} />
           </div>
         )}
         {!loading && !error && bookings.length === 0 && (
           <div className="p-4">
-            <EmptyState title="No booking yet">
-              Search a destination in Trip Explorer, then use “Book hotel” on a hotel.
-            </EmptyState>
+            <EmptyState title={t("bookings.emptyTitle")}>{t("bookings.emptyText")}</EmptyState>
           </div>
         )}
       </Card>
@@ -131,8 +133,9 @@ interface BookingCardProps {
 }
 
 function BookingCard({ booking, onEdit, onChanged, onDeleted }: BookingCardProps) {
+  const { t, tp, tm } = useI18n();
   const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Msg | null>(null);
   const [adding, setAdding] = useState(false);
 
   const cancelled = booking.status === "cancelled";
@@ -140,7 +143,7 @@ function BookingCard({ booking, onEdit, onChanged, onDeleted }: BookingCardProps
 
   const run = async (name: string, action: () => Promise<void>) => {
     setBusy(name);
-    setError("");
+    setError(null);
     try {
       await action();
     } catch (caught) {
@@ -156,17 +159,21 @@ function BookingCard({ booking, onEdit, onChanged, onDeleted }: BookingCardProps
         <div className="min-w-0">
           <h3 className="flex flex-wrap items-center gap-2 text-base font-semibold">
             <span className="font-mono text-muted">#{booking.id}</span>
-            {booking.hotel?.name ?? `Hotel ${booking.hotel_id}`}
-            <Badge tone={cancelled ? "danger" : "ok"}>{cancelled ? "Cancelled" : "Confirmed"}</Badge>
+            {booking.hotel?.name ?? t("bookings.hotelNumber", { id: booking.hotel_id })}
+            <Badge tone={cancelled ? "danger" : "ok"}>
+              {cancelled ? t("bookings.status.cancelled") : t("bookings.status.confirmed")}
+            </Badge>
           </h3>
           <p className="text-[13px] text-muted">
-            {booking.destination ? `${booking.destination.name}, ${booking.destination.country}` : ""} ·{" "}
-            {booking.customer_name} ({booking.customer_email})
+            {booking.destination
+              ? `${booking.destination.name}${t("common.separator")}${booking.destination.country} · `
+              : ""}
+            {booking.customer_name} (<span dir="ltr">{booking.customer_email}</span>)
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" disabled={cancelled} onClick={onEdit} icon={<Pencil className="size-4" aria-hidden />}>
-            Edit
+            {t("common.edit")}
           </Button>
           <Button
             size="sm"
@@ -175,20 +182,20 @@ function BookingCard({ booking, onEdit, onChanged, onDeleted }: BookingCardProps
             aria-expanded={adding}
             icon={<CalendarPlus className="size-4" aria-hidden />}
           >
-            Add activity
+            {t("bookings.addActivity")}
           </Button>
           {!cancelled && (
             <ConfirmButton
-              label="Cancel booking"
-              confirmLabel="Click again to cancel"
+              label={t("bookings.cancel")}
+              confirmLabel={t("bookings.cancelConfirm")}
               loading={busy === "cancel"}
               icon={<Ban className="size-4" aria-hidden />}
               onConfirm={() => run("cancel", async () => onChanged(await api.bookings.cancel(booking.id)))}
             />
           )}
           <ConfirmButton
-            label="Delete"
-            confirmLabel="Click again to delete"
+            label={t("common.delete")}
+            confirmLabel={t("common.deleteConfirm")}
             loading={busy === "delete"}
             icon={<Trash2 className="size-4" aria-hidden />}
             onConfirm={() =>
@@ -203,38 +210,44 @@ function BookingCard({ booking, onEdit, onChanged, onDeleted }: BookingCardProps
 
       <dl className="grid gap-x-6 gap-y-2 px-4 py-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
         <div>
-          <dt className="text-xs text-muted">Check-in</dt>
-          <dd className="font-mono">{prettyDate(booking.check_in_date)}</dd>
+          <dt className="text-xs text-muted">{t("field.check_in_date")}</dt>
+          <dd>{prettyDate(booking.check_in_date)}</dd>
         </div>
         <div>
-          <dt className="text-xs text-muted">Check-out</dt>
-          <dd className="font-mono">
-            {prettyDate(booking.check_out_date)} <span className="text-muted">({plural(nights, "night")})</span>
+          <dt className="text-xs text-muted">{t("field.check_out_date")}</dt>
+          <dd>
+            {prettyDate(booking.check_out_date)} <span className="text-muted">({tp("unit.night", nights)})</span>
           </dd>
         </div>
         <div>
-          <dt className="text-xs text-muted">Guests</dt>
-          <dd>{booking.guests}</dd>
+          <dt className="text-xs text-muted">{t("field.guests")}</dt>
+          <dd>{number(booking.guests)}</dd>
         </div>
         <div>
-          <dt className="text-xs text-muted">Total</dt>
+          <dt className="text-xs text-muted">{t("bookings.total")}</dt>
           <dd className="font-mono font-semibold text-accent">{money(booking.total_price)}</dd>
         </div>
         {booking.flight_number && (
           <div className="sm:col-span-2 lg:col-span-4">
-            <dt className="text-xs text-muted">Flight</dt>
+            <dt className="text-xs text-muted">{t("bookings.flight")}</dt>
             <dd className="flex flex-wrap items-center gap-x-2">
-              <Plane className="size-3.5 text-brand" aria-hidden />
-              <span className="font-mono font-semibold">{booking.flight_number}</span>
-              <span>
-                {booking.flight_origin} to {booking.flight_destination}
+              <Plane className="size-3.5 text-brand rtl:-scale-x-100" aria-hidden />
+              <span className="font-mono font-semibold" dir="ltr">
+                {booking.flight_number}
               </span>
+              <span>{t("flights.route", { from: booking.flight_origin, to: booking.flight_destination })}</span>
               {booking.flight_departure_date && (
-                <span className="font-mono text-muted">departs {booking.flight_departure_date}</span>
+                <span className="text-muted">
+                  {t("bookings.departs", { date: prettyDate(booking.flight_departure_date) })}
+                </span>
               )}
               {booking.flight_return_date && (
-                <span className="font-mono text-muted">
-                  · return {booking.return_flight_number} {booking.flight_return_date}
+                <span className="text-muted">
+                  ·{" "}
+                  {t("bookings.returns", {
+                    flight: booking.return_flight_number,
+                    date: prettyDate(booking.flight_return_date),
+                  })}
                 </span>
               )}
             </dd>
@@ -244,24 +257,33 @@ function BookingCard({ booking, onEdit, onChanged, onDeleted }: BookingCardProps
 
       {error && (
         <div className="px-4 pb-3">
-          <Notice tone="danger">{error}</Notice>
+          <Notice tone="danger">{tm(error)}</Notice>
         </div>
       )}
 
       <div className="border-t border-line px-4 py-3">
-        <p className="text-[13px] font-medium text-ink">Scheduled activities ({booking.activities.length})</p>
+        <p className="text-[13px] font-medium text-ink">
+          {t("bookings.scheduled", { count: number(booking.activities.length) })}
+        </p>
         {booking.activities.length === 0 ? (
-          <p className="mt-1 text-[13px] text-muted">None scheduled.</p>
+          <p className="mt-1 text-[13px] text-muted">{t("bookings.noneScheduled")}</p>
         ) : (
           <ul className="mt-1 divide-y divide-line">
             {booking.activities.map((item) => (
               <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5 text-sm">
                 <span>
-                  <span className="font-mono text-muted">
-                    {item.scheduled_date}
-                    {item.scheduled_time && ` ${item.scheduled_time}`}
+                  <span className="text-muted">
+                    {prettyDate(item.scheduled_date)}
+                    {item.scheduled_time && (
+                      <span className="font-mono" dir="ltr">
+                        {" "}
+                        {item.scheduled_time}
+                      </span>
+                    )}
                   </span>{" "}
-                  <span className="font-medium">{item.activity?.name ?? `Activity ${item.activity_id}`}</span>
+                  <span className="font-medium">
+                    {item.activity?.name ?? t("bookings.activityNumber", { id: item.activity_id })}
+                  </span>
                   {item.notes && <span className="text-muted"> · {item.notes}</span>}
                 </span>
                 <Button
@@ -276,7 +298,7 @@ function BookingCard({ booking, onEdit, onChanged, onDeleted }: BookingCardProps
                   }
                   icon={<Trash2 className="size-4" aria-hidden />}
                 >
-                  Remove
+                  {t("common.remove")}
                 </Button>
               </li>
             ))}
@@ -310,14 +332,15 @@ interface AddActivityFormProps {
 
 function AddActivityForm({ booking, onCancel, onAdded }: AddActivityFormProps) {
   const { clientValidation } = useApp();
+  const { t, tm } = useI18n();
   const [options, setOptions] = useState<Activity[] | null>(null);
   const [activityId, setActivityId] = useState("");
   const [date, setDate] = useState(booking.check_in_date);
   const [time, setTime] = useState("");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
-  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
-  const [message, setMessage] = useState("");
+  const [serverErrors, setServerErrors] = useState<Record<string, Msg>>({});
+  const [message, setMessage] = useState<Msg | null>(null);
 
   // The choices are the activities stored in SQLite for this destination.
   useEffect(() => {
@@ -353,9 +376,9 @@ function AddActivityForm({ booking, onCancel, onAdded }: AddActivityFormProps) {
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setServerErrors({});
-    setMessage("");
+    setMessage(null);
     if (activityId === "") {
-      setServerErrors({ activity_id: "choose an activity" });
+      setServerErrors({ activity_id: msg("activity.required", "choose an activity") });
       return;
     }
     if (clientValidation && Object.keys(liveErrors).length > 0) return;
@@ -382,7 +405,7 @@ function AddActivityForm({ booking, onCancel, onAdded }: AddActivityFormProps) {
   if (options === null) {
     return (
       <div className="mt-3">
-        <Spinner label="Loading the activities of this destination" />
+        <Spinner label={t("bookings.loadingActivities")} />
       </div>
     );
   }
@@ -390,13 +413,11 @@ function AddActivityForm({ booking, onCancel, onAdded }: AddActivityFormProps) {
   return (
     <form onSubmit={submit} noValidate className="mt-3 space-y-3 rounded-md border border-line bg-paper/70 p-3">
       {options.length === 0 ? (
-        <Notice tone="warn">
-          No activity is stored for this destination yet. Search it in Trip Explorer to load activities into SQLite.
-        </Notice>
+        <Notice tone="warn">{t("bookings.noStoredActivities")}</Notice>
       ) : (
         <>
           <div className="grid gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
-            <Field label="Activity" error={errors.activity_id}>
+            <Field label={t("field.activity_id")} error={errors.activity_id}>
               {({ id, describedBy, invalid }) => (
                 <select
                   id={id}
@@ -406,42 +427,30 @@ function AddActivityForm({ booking, onCancel, onAdded }: AddActivityFormProps) {
                   aria-describedby={describedBy}
                   className={`${inputClass} ${invalid ? invalidClass : ""}`}
                 >
-                  <option value="">Choose an activity</option>
+                  <option value="">{t("bookings.chooseActivity")}</option>
                   {options.map((option) => (
                     <option key={option.id} value={option.id}>
-                      {option.name} ({option.category})
+                      {option.name} ({t(categoryKey(option.category))})
                     </option>
                   ))}
                 </select>
               )}
             </Field>
             <DateField
-              label="Day"
+              label={t("field.scheduled_date")}
               value={date}
               onChange={setDate}
               error={errors.scheduled_date}
-              hint={`${booking.check_in_date} to ${booking.check_out_date}`}
+              hint={t("activities.dayHint", {
+                from: prettyDate(booking.check_in_date, true),
+                to: prettyDate(booking.check_out_date, true),
+              })}
               {...activityRange(booking.check_in_date, booking.check_out_date)}
               highlight={{ from: booking.check_in_date, to: booking.check_out_date }}
             />
-            <Field label="Time (optional)" error={errors.scheduled_time} hint="24-hour HH:MM.">
-              {({ id, describedBy, invalid }) => (
-                <input
-                  id={id}
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="HH:MM"
-                  maxLength={5}
-                  value={time}
-                  onChange={(event) => setTime(event.target.value.trim())}
-                  aria-invalid={invalid}
-                  aria-describedby={describedBy}
-                  className={`${inputClass} font-mono ${invalid ? invalidClass : ""}`}
-                />
-              )}
-            </Field>
+            <TimeField value={time} onChange={setTime} error={errors.scheduled_time} />
           </div>
-          <Field label="Notes (optional)">
+          <Field label={t("field.notes")}>
             {({ id }) => (
               <input
                 id={id}
@@ -455,14 +464,14 @@ function AddActivityForm({ booking, onCancel, onAdded }: AddActivityFormProps) {
           </Field>
         </>
       )}
-      {message && <Notice tone="danger">{message}</Notice>}
+      {message && <Notice tone="danger">{tm(message)}</Notice>}
       <div className="flex justify-end gap-2">
         <Button variant="ghost" onClick={onCancel}>
-          Close
+          {t("common.close")}
         </Button>
         {options.length > 0 && (
           <Button type="submit" variant="primary" loading={saving}>
-            Schedule activity
+            {t("bookings.scheduleActivity")}
           </Button>
         )}
       </div>
@@ -482,6 +491,7 @@ interface EditBookingModalProps {
 
 function EditBookingModal({ booking, onClose, onSaved }: EditBookingModalProps) {
   const { clientValidation } = useApp();
+  const { t, tp, tm } = useI18n();
   const [name, setName] = useState(booking.customer_name);
   const [email, setEmail] = useState(booking.customer_email);
   const [guests, setGuests] = useState(String(booking.guests));
@@ -496,14 +506,14 @@ function EditBookingModal({ booking, onClose, onSaved }: EditBookingModalProps) 
     flight_return_date: booking.flight_return_date,
   });
   const [saving, setSaving] = useState(false);
-  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
-  const [message, setMessage] = useState("");
+  const [serverErrors, setServerErrors] = useState<Record<string, Msg>>({});
+  const [message, setMessage] = useState<Msg | null>(null);
 
   // Same rules as the backend's Update: the stay, the flight, and every
   // attached activity against the NEW date range.
   const liveErrors = useMemo(() => {
     if (!clientValidation) return {};
-    const errors: Record<string, string> = {
+    const errors: Record<string, Msg> = {
       ...fieldErrors(staySchema(), { check_in_date: checkIn, check_out_date: checkOut }),
       ...fieldErrors(flightDatesSchema({ checkIn, checkOut }), flight),
     };
@@ -517,9 +527,13 @@ function EditBookingModal({ booking, onClose, onSaved }: EditBookingModalProps) 
       );
       if (outside.length > 0) {
         const list = outside
-          .map((item) => `${item.activity?.name ?? `activity #${item.activity_id}`} (${item.scheduled_date})`)
+          .map((item) => `${item.activity?.name ?? `#${item.activity_id}`} (${prettyDate(item.scheduled_date)})`)
           .join("; ");
-        errors.activities = `the new dates ${checkIn} to ${checkOut} leave ${outside.length} scheduled activity(ies) outside the stay: ${list}. Move or remove them first.`;
+        errors.activities = msg(
+          "activities.outside_new_dates",
+          `the new dates ${checkIn} to ${checkOut} leave ${outside.length} scheduled activity(ies) outside the stay: ${list}. Move or remove them first.`,
+          { from: prettyDate(checkIn), to: prettyDate(checkOut), count: outside.length, list },
+        );
       }
     }
     return errors;
@@ -530,7 +544,7 @@ function EditBookingModal({ booking, onClose, onSaved }: EditBookingModalProps) 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setServerErrors({});
-    setMessage("");
+    setMessage(null);
     if (clientValidation && Object.keys(liveErrors).length > 0) return;
 
     setSaving(true);
@@ -571,40 +585,42 @@ function EditBookingModal({ booking, onClose, onSaved }: EditBookingModalProps) 
   return (
     <Modal
       wide
-      title={`Edit booking #${booking.id}`}
+      title={t("bookings.editTitle", { id: booking.id })}
       onClose={onClose}
       footer={
         <>
-          <Button onClick={onClose}>Close</Button>
+          <Button onClick={onClose}>{t("common.close")}</Button>
           <Button type="submit" form="edit-booking-form" variant="primary" loading={saving}>
-            Save changes
+            {t("common.save")}
           </Button>
         </>
       }
     >
       <form id="edit-booking-form" onSubmit={submit} noValidate className="space-y-4">
         <p className="text-sm text-muted">
-          {booking.hotel?.name}. {plural(booking.activities.length, "activity", "activities")} scheduled; they must stay
-          inside the new dates.
+          {t("bookings.editIntro", {
+            hotel: booking.hotel?.name ?? "",
+            activities: tp("unit.scheduledActivity", booking.activities.length),
+          })}
         </p>
 
         <div className="grid gap-3 sm:grid-cols-3">
           <DateField
-            label="Check-in"
+            label={t("field.check_in_date")}
             value={checkIn}
             onChange={setCheckIn}
             error={errors.check_in_date}
             {...checkInRange()}
           />
           <DateField
-            label="Check-out"
+            label={t("field.check_out_date")}
             value={checkOut}
             onChange={setCheckOut}
             error={errors.check_out_date}
             {...checkOutRange(checkIn)}
             highlight={{ from: checkIn, to: checkOut }}
           />
-          <Field label="Guests" error={errors.guests}>
+          <Field label={t("field.guests")} error={errors.guests}>
             {({ id, describedBy, invalid }) => (
               <input
                 id={id}
@@ -622,7 +638,7 @@ function EditBookingModal({ booking, onClose, onSaved }: EditBookingModalProps) 
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Customer name" error={errors.customer_name}>
+          <Field label={t("field.customer_name")} error={errors.customer_name}>
             {({ id, describedBy, invalid }) => (
               <input
                 id={id}
@@ -635,16 +651,17 @@ function EditBookingModal({ booking, onClose, onSaved }: EditBookingModalProps) 
               />
             )}
           </Field>
-          <Field label="Customer e-mail" error={errors.customer_email}>
+          <Field label={t("field.customer_email")} error={errors.customer_email}>
             {({ id, describedBy, invalid }) => (
               <input
                 id={id}
                 type="email"
+                dir="ltr"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
                 aria-invalid={invalid}
                 aria-describedby={describedBy}
-                className={`${inputClass} ${invalid ? invalidClass : ""}`}
+                className={`${inputClass} text-start ${invalid ? invalidClass : ""}`}
               />
             )}
           </Field>
@@ -653,7 +670,7 @@ function EditBookingModal({ booking, onClose, onSaved }: EditBookingModalProps) 
         <FlightFieldset value={flight} onChange={setFlight} errors={errors} checkIn={checkIn} checkOut={checkOut} />
 
         <ErrorList errors={errors} exclude={inlineFields} />
-        {message && <Notice tone="danger">{message}</Notice>}
+        {message && <Notice tone="danger">{tm(message)}</Notice>}
       </form>
     </Modal>
   );
