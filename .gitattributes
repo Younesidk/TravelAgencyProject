@@ -1,0 +1,3 @@
+# Store text files with LF line endings, so Dockerfiles, nginx.conf and shell
+# snippets work in the Linux containers whatever the developer's OS.
+* text=auto eol=lf

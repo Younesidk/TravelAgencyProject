@@ -1,0 +1,10 @@
+# Never bake secrets into the image: keys are passed at run time by docker-compose.
+.env
+
+# Local database and build outputs
+data/
+*.exe
+server
+
+Dockerfile
+.dockerignore

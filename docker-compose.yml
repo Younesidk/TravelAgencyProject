@@ -1,0 +1,50 @@
+# Runs the whole application with one command:
+#
+#   docker compose up --build
+#
+# then open http://localhost:5173
+#
+#   frontend  nginx serving the built React app; forwards /api to the backend
+#   backend   Go API; SQLite database stored in the "travel-data" volume
+#
+# API keys are optional. Put them in backend/.env (copy backend/.env.example);
+# the file is read at start-up and is never copied into an image.
+# Optional settings, as environment variables or in a .env file next to this one:
+#   WEB_PORT  host port of the website   (default 5173)
+#   API_PORT  host port of the API       (default 8080)
+#   APP_TZ    time zone of the backend   (default UTC, e.g. Africa/Algiers)
+
+name: travel-agency
+
+services:
+  backend:
+    build: ./backend
+    env_file:
+      - path: ./backend/.env
+        required: false
+    environment:
+      # These win over backend/.env: inside the container the port and the
+      # database location are fixed.
+      PORT: "8080"
+      DB_PATH: /app/data/travel.db
+      # Time zone used to decide what "today" is when validating dates.
+      # Set APP_TZ to yours (for example Africa/Algiers or Europe/Paris).
+      TZ: ${APP_TZ:-UTC}
+    volumes:
+      - travel-data:/app/data
+    ports:
+      - "${API_PORT:-8080}:8080"
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-5173}:80"
+    restart: unless-stopped
+
+volumes:
+  # Holds travel.db (+ its WAL files): bookings, hotels, cached API results, API logs.
+  travel-data:

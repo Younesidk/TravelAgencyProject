@@ -1,0 +1,6 @@
+# Installed and built inside the image (the Windows node_modules would not run on Linux).
+node_modules/
+dist/
+
+Dockerfile
+.dockerignore

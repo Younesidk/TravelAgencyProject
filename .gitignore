@@ -1,0 +1,16 @@
+# Secrets
+backend/.env
+
+# Local docker-compose settings (WEB_PORT, API_PORT, APP_TZ)
+/.env
+
+# SQLite database (recreated automatically on first run)
+backend/data/
+
+# Go build output
+backend/*.exe
+backend/server
+
+# Frontend
+frontend/node_modules/
+frontend/dist/

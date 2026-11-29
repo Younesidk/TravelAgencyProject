@@ -1,0 +1,64 @@
+@import "tailwindcss";
+
+/* Design tokens: warm paper, ink text, one teal for actions, one terracotta
+   for prices and warnings. Codes (IATA, ids, keys) are set in monospace. */
+@theme {
+  --font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, "Liberation Mono", monospace;
+
+  --color-paper: #f5f2ec;
+  --color-card: #fffdf9;
+  --color-ink: #1c2421;
+  --color-muted: #616b66;
+  --color-line: #ddd6ca;
+  --color-line-strong: #c4bbab;
+
+  --color-brand: #0d5c54;
+  --color-brand-dark: #094640;
+  --color-brand-soft: #e1eeeb;
+
+  --color-accent: #a94b24;
+  --color-accent-soft: #f6e7dd;
+
+  --color-ok: #2a7449;
+  --color-ok-soft: #e2f0e7;
+  --color-warn: #8a5f06;
+  --color-warn-soft: #f8eed4;
+  --color-danger: #a02e29;
+  --color-danger-soft: #f8e4e2;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+  }
+
+  body {
+    @apply bg-paper text-ink font-sans antialiased;
+    font-size: 15px;
+    line-height: 1.5;
+  }
+
+  h1,
+  h2 {
+    @apply font-display;
+    letter-spacing: -0.01em;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-brand);
+    outline-offset: 2px;
+  }
+
+  table {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
