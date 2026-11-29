@@ -5,6 +5,8 @@ import type { Booking, FlightFields, HotelView } from "../../types";
 import { api, errorFields, errorMessage } from "../../services/api";
 import {
   activityScheduleSchema,
+  checkInRange,
+  checkOutRange,
   fieldErrors,
   flightDatesSchema,
   nightsBetween,
@@ -13,7 +15,8 @@ import {
 import { EMPTY_FLIGHT, useApp } from "../../state/AppContext";
 import { money, plural, prettyDate } from "../../lib/format";
 import { FlightFieldset } from "../FlightFieldset";
-import { Button, DateField, ErrorList, Field, inputClass, invalidClass, Modal, Notice, Stars } from "../ui";
+import { Button, ErrorList, Field, inputClass, invalidClass, Modal, Notice, Stars } from "../ui";
+import { DateField } from "../DatePicker";
 import type { PlanItem } from "./plan";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -231,13 +234,20 @@ export function BookHotelModal({ hotel, checkIn: initialCheckIn, checkOut: initi
         </div>
 
         <div className="grid gap-3 sm:grid-cols-3">
-          <DateField label="Check-in" value={checkIn} onChange={setCheckIn} error={errors.check_in_date} />
+          <DateField
+            label="Check-in"
+            value={checkIn}
+            onChange={setCheckIn}
+            error={errors.check_in_date}
+            {...checkInRange()}
+          />
           <DateField
             label="Check-out"
             value={checkOut}
             onChange={setCheckOut}
             error={errors.check_out_date}
-            min={checkIn}
+            {...checkOutRange(checkIn)}
+            highlight={{ from: checkIn, to: checkOut }}
           />
           <Field label="Guests" error={errors.guests} hint="One double room per two guests.">
             {({ id, describedBy, invalid }) => (
@@ -256,7 +266,7 @@ export function BookHotelModal({ hotel, checkIn: initialCheckIn, checkOut: initi
           </Field>
         </div>
 
-        <FlightFieldset value={flight} onChange={setFlight} errors={errors} />
+        <FlightFieldset value={flight} onChange={setFlight} errors={errors} checkIn={checkIn} checkOut={checkOut} />
 
         <div>
           <p className="text-[13px] font-medium text-ink">

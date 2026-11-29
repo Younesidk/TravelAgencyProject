@@ -1,12 +1,17 @@
 import { Plane } from "lucide-react";
 import type { FlightFields } from "../types";
 import { hasFlight, useApp } from "../state/AppContext";
-import { Button, DateField, Field, inputClass, invalidClass } from "./ui";
+import { flightRanges } from "../validation/dateSchemas";
+import { Button, Field, inputClass, invalidClass } from "./ui";
+import { DateField } from "./DatePicker";
 
 interface FlightFieldsetProps {
   value: FlightFields;
   onChange: (value: FlightFields) => void;
   errors: Record<string, string>;
+  /** The stay the flight belongs to: limits the selectable flight dates (rule 8). */
+  checkIn?: string;
+  checkOut?: string;
 }
 
 const TEXT_FIELDS: { key: keyof FlightFields; label: string; placeholder: string; maxLength: number }[] = [
@@ -20,8 +25,9 @@ const TEXT_FIELDS: { key: keyof FlightFields; label: string; placeholder: string
  * The optional flight of a booking. The flight chosen in the Flights tab can
  * be copied in with one click; every field stays editable.
  */
-export function FlightFieldset({ value, onChange, errors }: FlightFieldsetProps) {
+export function FlightFieldset({ value, onChange, errors, checkIn, checkOut }: FlightFieldsetProps) {
   const { selectedFlight } = useApp();
+  const ranges = flightRanges(value.flight_departure_date, checkIn, checkOut);
   const set = (key: keyof FlightFields, next: string) => onChange({ ...value, [key]: next });
 
   return (
@@ -67,6 +73,9 @@ export function FlightFieldset({ value, onChange, errors }: FlightFieldsetProps)
           value={value.flight_departure_date}
           onChange={(next) => set("flight_departure_date", next)}
           error={errors.flight_departure_date}
+          hint={checkIn ? "On or before check-in." : undefined}
+          clearable
+          {...ranges.departure}
         />
         <Field label={TEXT_FIELDS[3].label} error={errors.return_flight_number}>
           {({ id, describedBy, invalid }) => (
@@ -89,6 +98,9 @@ export function FlightFieldset({ value, onChange, errors }: FlightFieldsetProps)
           value={value.flight_return_date}
           onChange={(next) => set("flight_return_date", next)}
           error={errors.flight_return_date}
+          hint={checkOut ? "On or after check-out." : undefined}
+          clearable
+          {...ranges.return}
         />
       </div>
     </fieldset>

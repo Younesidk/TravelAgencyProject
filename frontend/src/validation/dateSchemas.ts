@@ -72,9 +72,54 @@ function addYears(timestamp: number, years: number): number {
   return Date.UTC(d.getUTCFullYear() + years, d.getUTCMonth(), d.getUTCDate());
 }
 
+// ---------------------------------------------------------------------------
+// Selectable ranges for the date pickers. They come from the same rules, so
+// the calendar greys out exactly the days the validators would reject.
+// ---------------------------------------------------------------------------
+
+export interface DateRange {
+  min?: string;
+  max?: string;
+}
+
+/** Rules 2 and 5: check-in from today to today + MAX_ADVANCE_YEARS. */
+export function checkInRange(today: string = todayISO()): DateRange {
+  const now = parseDate(today);
+  return now === null ? {} : { min: today, max: formatDate(addYears(now, MAX_ADVANCE_YEARS)) };
+}
+
+/** Rules 3 and 4: check-out from check-in + 1 night to check-in + MAX_STAY_NIGHTS. */
+export function checkOutRange(checkIn: string): DateRange {
+  if (parseDate(checkIn) === null) return {};
+  return { min: addDays(checkIn, 1), max: addDays(checkIn, MAX_STAY_NIGHTS) };
+}
+
+/** Rule 6: an activity day inside the stay, both ends included. */
+export function activityRange(checkIn: string, checkOut: string): DateRange {
+  return {
+    min: parseDate(checkIn) === null ? undefined : checkIn,
+    max: parseDate(checkOut) === null ? undefined : checkOut,
+  };
+}
+
+/**
+ * Rules 7 and 8: departure not in the past and, when attached to a stay, not
+ * after check-in; return not before departure and not before check-out.
+ */
+export function flightRanges(departure: string, checkIn?: string, checkOut?: string, today: string = todayISO()) {
+  const stayIn = checkIn && parseDate(checkIn) !== null ? checkIn : undefined;
+  const stayOut = checkOut && parseDate(checkOut) !== null ? checkOut : undefined;
+  const dep = parseDate(departure) !== null ? departure : undefined;
+  const returnMin = [dep, stayOut, today].filter((d): d is string => d !== undefined).sort().pop();
+  return {
+    departure: { min: today, max: stayIn } as DateRange,
+    return: { min: returnMin } as DateRange,
+  };
+}
+
 /** Rule 1: returns the reason a date string is rejected, or "" if it is valid. */
 function dateError(value: string): string {
-  if (value === "") return "date is required (YYYY-MM-DD)";
+  if (value === "") return "choose a date";
   if (!DATE_PATTERN.test(value)) return `"${value}" is not in YYYY-MM-DD format`;
   if (parseDate(value) === null) return `"${value}" is not a real calendar date`;
   return "";

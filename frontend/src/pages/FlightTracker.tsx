@@ -11,14 +11,13 @@ import type {
   FlightStatusResult,
 } from "../types";
 import { api, errorFields, errorMessage } from "../services/api";
-import { fieldErrors, flightDatesSchema, todayISO } from "../validation/dateSchemas";
+import { fieldErrors, flightDatesSchema, flightRanges, todayISO } from "../validation/dateSchemas";
 import { EMPTY_FLIGHT, hasFlight, useApp } from "../state/AppContext";
 import { clock } from "../lib/format";
 import {
   Badge,
   Button,
   Card,
-  DateField,
   EmptyState,
   Field,
   inputClass,
@@ -26,6 +25,7 @@ import {
   Notice,
   SectionHeader,
 } from "../components/ui";
+import { DateField } from "../components/DatePicker";
 import type { Tone } from "../components/ui";
 
 export default function FlightTracker({ active }: { active: boolean }) {
@@ -453,14 +453,15 @@ function FlightSearch() {
           value={departureDate}
           onChange={setDepartureDate}
           error={errors.flight_departure_date}
-          min={todayISO()}
+          {...flightRanges(departureDate).departure}
         />
         <DateField
           label="Return date (optional)"
           value={returnDate}
           onChange={setReturnDate}
           error={errors.flight_return_date}
-          min={departureDate}
+          clearable
+          {...flightRanges(departureDate).return}
         />
         <div className="pt-6">
           <Button type="submit" variant="primary" loading={loading} icon={<Search className="size-4" aria-hidden />}>

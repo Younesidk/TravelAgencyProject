@@ -1,11 +1,12 @@
 import { useMemo, useState } from "react";
 import { CalendarPlus, Clock, ExternalLink, MapPin } from "lucide-react";
 import type { ActivityView } from "../../types";
-import { activityScheduleSchema, fieldErrors } from "../../validation/dateSchemas";
+import { activityRange, activityScheduleSchema, fieldErrors } from "../../validation/dateSchemas";
 import { useApp } from "../../state/AppContext";
 import { distance } from "../../lib/format";
 import { SourceBadge } from "../SourceBadge";
-import { Badge, Button, DateField, EmptyState, Field, inputClass, invalidClass } from "../ui";
+import { Badge, Button, EmptyState, Field, inputClass, invalidClass } from "../ui";
+import { DateField } from "../DatePicker";
 
 interface ActivityListProps {
   activities: ActivityView[];
@@ -148,7 +149,8 @@ export function ScheduleForm({ checkIn, checkOut, submitLabel = "Add", onCancel,
         onChange={setDate}
         error={errors.scheduled_date}
         hint={`Between ${checkIn} and ${checkOut}, both included.`}
-        min={checkIn}
+        {...activityRange(checkIn, checkOut)}
+        highlight={{ from: checkIn, to: checkOut }}
       />
       <Field label="Time (optional)" error={errors.scheduled_time} hint="24-hour HH:MM.">
         {({ id, describedBy, invalid }) => (

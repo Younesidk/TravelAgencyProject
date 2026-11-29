@@ -4,7 +4,10 @@ import { Ban, CalendarPlus, Luggage, Pencil, Plane, RefreshCw, Trash2 } from "lu
 import type { Activity, Booking, FlightFields } from "../types";
 import { api, errorFields, errorMessage } from "../services/api";
 import {
+  activityRange,
   activityScheduleSchema,
+  checkInRange,
+  checkOutRange,
   fieldErrors,
   flightDatesSchema,
   nightsBetween,
@@ -18,7 +21,6 @@ import {
   Button,
   Card,
   ConfirmButton,
-  DateField,
   EmptyState,
   ErrorList,
   Field,
@@ -29,6 +31,7 @@ import {
   SectionHeader,
   Spinner,
 } from "../components/ui";
+import { DateField } from "../components/DatePicker";
 
 export default function MyBookings({ active }: { active: boolean }) {
   const { dataVersion, bumpDataVersion } = useApp();
@@ -418,7 +421,8 @@ function AddActivityForm({ booking, onCancel, onAdded }: AddActivityFormProps) {
               onChange={setDate}
               error={errors.scheduled_date}
               hint={`${booking.check_in_date} to ${booking.check_out_date}`}
-              min={booking.check_in_date}
+              {...activityRange(booking.check_in_date, booking.check_out_date)}
+              highlight={{ from: booking.check_in_date, to: booking.check_out_date }}
             />
             <Field label="Time (optional)" error={errors.scheduled_time} hint="24-hour HH:MM.">
               {({ id, describedBy, invalid }) => (
@@ -585,13 +589,20 @@ function EditBookingModal({ booking, onClose, onSaved }: EditBookingModalProps) 
         </p>
 
         <div className="grid gap-3 sm:grid-cols-3">
-          <DateField label="Check-in" value={checkIn} onChange={setCheckIn} error={errors.check_in_date} />
+          <DateField
+            label="Check-in"
+            value={checkIn}
+            onChange={setCheckIn}
+            error={errors.check_in_date}
+            {...checkInRange()}
+          />
           <DateField
             label="Check-out"
             value={checkOut}
             onChange={setCheckOut}
             error={errors.check_out_date}
-            min={checkIn}
+            {...checkOutRange(checkIn)}
+            highlight={{ from: checkIn, to: checkOut }}
           />
           <Field label="Guests" error={errors.guests}>
             {({ id, describedBy, invalid }) => (
@@ -639,7 +650,7 @@ function EditBookingModal({ booking, onClose, onSaved }: EditBookingModalProps) 
           </Field>
         </div>
 
-        <FlightFieldset value={flight} onChange={setFlight} errors={errors} />
+        <FlightFieldset value={flight} onChange={setFlight} errors={errors} checkIn={checkIn} checkOut={checkOut} />
 
         <ErrorList errors={errors} exclude={inlineFields} />
         {message && <Notice tone="danger">{message}</Notice>}

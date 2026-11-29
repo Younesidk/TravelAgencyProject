@@ -2,10 +2,19 @@ import { useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { Search } from "lucide-react";
 import type { ActivityCategory, SearchParams } from "../../types";
-import { addDays, fieldErrors, nightsBetween, staySchema, todayISO } from "../../validation/dateSchemas";
+import {
+  addDays,
+  checkInRange,
+  checkOutRange,
+  fieldErrors,
+  nightsBetween,
+  staySchema,
+  todayISO,
+} from "../../validation/dateSchemas";
 import { useApp } from "../../state/AppContext";
 import { plural } from "../../lib/format";
-import { Button, DateField, Field, inputClass, invalidClass } from "../ui";
+import { Button, Field, inputClass, invalidClass } from "../ui";
+import { DateField } from "../DatePicker";
 
 const CATEGORIES: { value: ActivityCategory; label: string }[] = [
   { value: "attraction", label: "Attractions" },
@@ -100,7 +109,7 @@ export function SearchForm({ loading, serverErrors, onEdited, onSearch }: Search
           value={checkIn}
           onChange={edit(setCheckIn)}
           error={errors.check_in_date}
-          min={today}
+          {...checkInRange(today)}
         />
         <DateField
           label="Check-out"
@@ -108,7 +117,8 @@ export function SearchForm({ loading, serverErrors, onEdited, onSearch }: Search
           onChange={edit(setCheckOut)}
           error={errors.check_out_date}
           hint={nights !== null && nights > 0 ? plural(nights, "night") : undefined}
-          min={checkIn}
+          {...checkOutRange(checkIn)}
+          highlight={{ from: checkIn, to: checkOut }}
         />
       </div>
 

@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
-import { CalendarDays, CircleAlert, Info, LoaderCircle, Star, TriangleAlert, X } from "lucide-react";
+import { CircleAlert, Info, LoaderCircle, Star, TriangleAlert, X } from "lucide-react";
 
 // ---------------------------------------------------------------------------
 // Button
@@ -158,72 +158,6 @@ export function Field({ label, error, hint, className = "", children }: FieldPro
         </p>
       ) : null}
     </div>
-  );
-}
-
-interface DateFieldProps {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  error?: string;
-  hint?: string;
-  min?: string;
-  className?: string;
-}
-
-/**
- * A date input that accepts typing as well as picking. Typing matters here:
- * it lets a user (or an examiner) enter impossible dates such as 2026-02-30
- * and see them rejected, which a native date picker would never allow.
- */
-export function DateField({ label, value, onChange, error, hint, min, className }: DateFieldProps) {
-  const pickerRef = useRef<HTMLInputElement>(null);
-
-  const openPicker = () => {
-    const picker = pickerRef.current;
-    if (!picker) return;
-    if (typeof picker.showPicker === "function") picker.showPicker();
-    else picker.focus();
-  };
-
-  return (
-    <Field label={label} error={error} hint={hint} className={className}>
-      {({ id, describedBy, invalid }) => (
-        <div className="relative">
-          <input
-            id={id}
-            type="text"
-            inputMode="numeric"
-            autoComplete="off"
-            placeholder="YYYY-MM-DD"
-            maxLength={10}
-            value={value}
-            onChange={(event) => onChange(event.target.value.trim())}
-            aria-invalid={invalid}
-            aria-describedby={describedBy}
-            className={`${inputClass} pr-10 font-mono ${invalid ? invalidClass : ""}`}
-          />
-          <button
-            type="button"
-            onClick={openPicker}
-            aria-label={`Pick ${label.toLowerCase()} in a calendar`}
-            className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-md text-muted hover:text-brand"
-          >
-            <CalendarDays className="size-4" aria-hidden />
-          </button>
-          <input
-            ref={pickerRef}
-            type="date"
-            tabIndex={-1}
-            aria-hidden
-            min={min}
-            value={/^\d{4}-\d{2}-\d{2}$/.test(value) ? value : ""}
-            onChange={(event) => onChange(event.target.value)}
-            className="pointer-events-none absolute right-0 bottom-0 size-px opacity-0"
-          />
-        </div>
-      )}
-    </Field>
   );
 }
 
