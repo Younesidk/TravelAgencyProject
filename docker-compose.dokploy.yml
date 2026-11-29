@@ -1,0 +1,36 @@
+# Production stack for Dokploy (travel-agency.younesidk.dev).
+#
+# Same images as docker-compose.yml, but no port is published on the host:
+# Dokploy's Traefik reaches the frontend container directly and routes the
+# domain to its port 80. nginx in that container forwards /api to the backend
+# over the stack's private network, so the backend is never exposed.
+#
+# API keys (GEOAPIFY_API_KEY, TAVILY_API_KEY, AVIATIONSTACK_API_KEY) and APP_TZ
+# are set in the Dokploy "Environment" tab of this compose service.
+
+services:
+  backend:
+    build: ./backend
+    environment:
+      PORT: "8080"
+      DB_PATH: /app/data/travel.db
+      TZ: ${APP_TZ:-UTC}
+      GEOAPIFY_API_KEY: ${GEOAPIFY_API_KEY:-}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      AVIATIONSTACK_API_KEY: ${AVIATIONSTACK_API_KEY:-}
+      CACHE_TTL_HOURS: ${CACHE_TTL_HOURS:-24}
+    volumes:
+      - travel-data:/app/data
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    expose:
+      - "80"
+    restart: unless-stopped
+
+volumes:
+  travel-data:
