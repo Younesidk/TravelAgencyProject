@@ -27,7 +27,7 @@ const CODE_FIELDS: Record<CodeField, { label: Key; placeholder: string; maxLengt
 };
 
 /**
- * The optional flight of a booking. The flight chosen on the Flights page can
+ * The optional flight of a booking. The flight chosen in the Flights tab can
  * be copied in with one click; every field stays editable.
  */
 export function FlightFieldset({ value, onChange, errors, checkIn, checkOut }: FlightFieldsetProps) {
@@ -36,7 +36,7 @@ export function FlightFieldset({ value, onChange, errors, checkIn, checkOut }: F
   const ranges = flightRanges(value.flight_departure_date, checkIn, checkOut);
   const set = (key: keyof FlightFields, next: string) => onChange({ ...value, [key]: next });
 
-  // Flight numbers and airport codes are Latin codes: typed left-to-right in every language.
+  // Flight numbers and IATA codes are Latin codes: typed left-to-right in every language.
   const codeInput = (key: CodeField) => {
     const spec = CODE_FIELDS[key];
     return (
@@ -61,14 +61,14 @@ export function FlightFieldset({ value, onChange, errors, checkIn, checkOut }: F
   };
 
   return (
-    <fieldset className="rounded-xl border border-line p-4">
-      <legend className="flex items-center gap-1.5 px-1.5 text-[13px] font-semibold text-ink">
+    <fieldset className="rounded-md border border-line p-3">
+      <legend className="flex items-center gap-1.5 px-1 text-[13px] font-medium text-ink">
         <Plane className="size-3.5 text-brand rtl:-scale-x-100" aria-hidden />
         {t("flightFields.legend")}
       </legend>
 
       {hasFlight(selectedFlight) && (
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-brand-soft px-3 py-2 text-[13px]">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md bg-brand-soft px-3 py-2 text-[13px]">
           <span>
             {t("flightFields.selected", {
               flight: selectedFlight.flight_number,

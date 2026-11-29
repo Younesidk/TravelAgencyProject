@@ -5,15 +5,19 @@ import "time"
 // Source identifiers stored in the source_api column of hotels and activities.
 const (
 	SourceOverpass = "overpass"
-	SourceGeoapify = "geoapify"
-	SourceTavily   = "tavily"
-	SourceManual   = "manual"
+	SourceGeoapify = "geoapify" // rows saved before Geoapify was removed
+	// SourceNominatim marks a place found by Nominatim (OpenStreetMap search).
+	SourceNominatim = "nominatim"
+	SourceTavily    = "tavily" // rows saved before Tavily was removed
+	SourceManual    = "manual"
+	// SourceGoogleNews marks an event found in the news (Google News RSS).
+	SourceGoogleNews = "google_news"
 )
 
 // Hotel is referenced two ways:
 //   - ID: the internal primary key, used by bookings (hotel_id FK);
 //   - (SourceAPI, ExternalID): a unique composite key. Re-fetching the same
-//     hotel from Overpass or Geoapify hits this key and updates the existing
+//     hotel from Overpass or Nominatim hits this key and updates the existing
 //     row instead of inserting a duplicate.
 type Hotel struct {
 	ID            uint         `gorm:"primaryKey" json:"id"`

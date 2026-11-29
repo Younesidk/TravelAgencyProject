@@ -1,13 +1,12 @@
-// State shared between pages: which page is open, the flight picked on the
-// Flights page (so it can be added to a booking), and a counter that tells
-// lists to reload.
+// State shared between tabs: the flight picked in the Flights tab (so it can
+// be attached to a booking), a counter that tells lists to reload, and the
+// switch that turns browser-side validation off for the defense demo.
 
 import { createContext, useCallback, useContext, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import type { FlightFields } from "../types";
 
-/** "status" is the Service status page, reached from the footer. */
-export type TabId = "explorer" | "bookings" | "hotels" | "flights" | "status";
+export type TabId = "explorer" | "bookings" | "hotels" | "flights" | "veille" | "inspector";
 
 export const EMPTY_FLIGHT: FlightFields = {
   flight_number: "",
@@ -22,33 +21,44 @@ interface AppState {
   tab: TabId;
   setTab: (tab: TabId) => void;
 
-  /** Flight chosen on the Flights page, waiting to be added to a booking. */
+  /** Flight chosen in the Flights tab, waiting to be attached to a booking. */
   selectedFlight: FlightFields;
   setSelectedFlight: (flight: FlightFields) => void;
 
   /** Incremented whenever bookings or hotels change, so lists reload. */
   dataVersion: number;
   bumpDataVersion: () => void;
+
+  /**
+   * When false, forms skip the Zod checks and send the data as typed, which
+   * shows that the Go backend rejects invalid dates on its own (HTTP 400).
+   */
+  clientValidation: boolean;
+  setClientValidation: (enabled: boolean) => void;
 }
 
 const AppContext = createContext<AppState | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
-  const [tab, setCurrentTab] = useState<TabId>("explorer");
+  const [tab, setTab] = useState<TabId>("explorer");
   const [selectedFlight, setSelectedFlight] = useState<FlightFields>(EMPTY_FLIGHT);
   const [dataVersion, setDataVersion] = useState(0);
-
-  // A new page starts at its top, like a new page would in any website.
-  const setTab = useCallback((next: TabId) => {
-    setCurrentTab(next);
-    window.scrollTo({ top: 0 });
-  }, []);
+  const [clientValidation, setClientValidation] = useState(true);
 
   const bumpDataVersion = useCallback(() => setDataVersion((version) => version + 1), []);
 
   const value = useMemo<AppState>(
-    () => ({ tab, setTab, selectedFlight, setSelectedFlight, dataVersion, bumpDataVersion }),
-    [tab, setTab, selectedFlight, dataVersion, bumpDataVersion],
+    () => ({
+      tab,
+      setTab,
+      selectedFlight,
+      setSelectedFlight,
+      dataVersion,
+      bumpDataVersion,
+      clientValidation,
+      setClientValidation,
+    }),
+    [tab, selectedFlight, dataVersion, bumpDataVersion, clientValidation],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

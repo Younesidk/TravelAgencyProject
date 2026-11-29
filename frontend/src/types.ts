@@ -17,7 +17,7 @@ export interface Destination {
   last_synced_at: string | null;
 }
 
-export type SourceApi = "overpass" | "geoapify" | "tavily" | "manual";
+export type SourceApi = "overpass" | "geoapify" | "tavily" | "google_news" | "manual";
 export type ServedFrom = "sqlite_cache" | "live_api";
 
 export interface Hotel {
@@ -136,6 +136,7 @@ export interface SearchParams {
   radius: number;
   category: ActivityCategory;
   min_stars: number;
+  refresh: boolean;
 }
 
 export type RouteMode = "drive" | "transit" | "walk" | "bicycle";
@@ -320,4 +321,72 @@ export interface ApiCatalogEntry {
   needs_key: boolean;
   env_var: string;
   configured: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Strategic watch (Veille tab) and the EUR/DZD rate
+// ---------------------------------------------------------------------------
+
+/** One of the four watches of the course. */
+export type WatchGroup = "technologie" | "concurrence" | "commerciale" | "societale";
+
+export type PageStatus = "new" | "unchanged" | "changed" | "error";
+
+export interface WatchedPage {
+  id: number;
+  url: string;
+  name: string;
+  kind: string;
+  group: WatchGroup;
+  /** "" until the first check. */
+  status: PageStatus | "";
+  /** "HTTP 403", "timeout", "content_too_short", "unreachable" or "". */
+  error: string;
+  checked_at: string | null;
+  changed_at: string | null;
+}
+
+export interface PageChangeView {
+  name: string;
+  url: string;
+  group: WatchGroup;
+  detected_at: string;
+}
+
+export interface FeedItemView {
+  title: string;
+  url: string;
+  source: string;
+  published_at: string;
+  is_new: boolean;
+}
+
+export interface FeedView {
+  /** "" when the feed was never collected. */
+  status: "ok" | "error" | "";
+  error: string;
+  checked_at: string | null;
+  items: FeedItemView[];
+}
+
+/** Feeds: "media" and "social", plus one per watch topic (no "concurrence"). */
+export type FeedKey = "media" | "social" | "technologie" | "commerciale" | "societale";
+
+export interface ExchangeRate {
+  rate: number;
+  date: string;
+  source: string;
+  status: "ok" | "error";
+  error: string;
+  checked_at: string;
+  last_success_at: string | null;
+}
+
+export interface VeilleReport {
+  checked_at: string | null;
+  running: boolean;
+  pages: WatchedPage[];
+  changes: PageChangeView[];
+  feeds: Record<FeedKey, FeedView>;
+  rate: ExchangeRate | null;
 }

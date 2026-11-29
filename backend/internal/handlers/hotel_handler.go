@@ -90,8 +90,8 @@ func (h *HotelHandler) Delete(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-// Enrich handles POST /api/hotels/:id/enrich?force=true: the on-demand
-// Tavily + scraper chain that completes the hotel row.
+// Enrich handles POST /api/hotels/:id/enrich?force=true: the scraper reads
+// the hotel's website and completes the hotel row.
 func (h *HotelHandler) Enrich(c *gin.Context) {
 	id, ok := pathID(c, "id")
 	if !ok {

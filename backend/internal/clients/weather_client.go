@@ -320,7 +320,7 @@ func DescribeWeatherCode(code int) string {
 }
 
 // ---------------------------------------------------------------------------
-// Open-Meteo Geocoding (fallback when Geoapify has no key)
+// Open-Meteo Geocoding (city name -> coordinates, country, time zone)
 // ---------------------------------------------------------------------------
 
 type openMeteoGeocodeResponse struct {
@@ -346,7 +346,7 @@ func (c *WeatherClient) GeocodeCity(ctx context.Context, city string) (*GeocodeR
 		api:      "Open-Meteo Geocoding",
 		file:     weatherFile,
 		endpoint: openMeteoGeocoding,
-		params:   fmt.Sprintf("name=%q count=1 (fallback: no Geoapify key)", city),
+		params:   fmt.Sprintf("name=%q count=1", city),
 	}, openMeteoGeocoding+"?"+q.Encode(), &payload)
 	if err != nil {
 		return nil, err

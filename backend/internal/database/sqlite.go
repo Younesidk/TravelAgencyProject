@@ -55,6 +55,11 @@ func Open(path string) (*gorm.DB, error) {
 		&models.BookingActivity{},
 		&models.ApiCallLog{},
 		&models.SyncRecord{},
+		&models.WatchedPage{},
+		&models.PageChange{},
+		&models.FeedItem{},
+		&models.FeedStatus{},
+		&models.ExchangeRate{},
 	); err != nil {
 		return nil, fmt.Errorf("migrate schema: %w", err)
 	}

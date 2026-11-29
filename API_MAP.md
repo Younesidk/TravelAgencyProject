@@ -22,6 +22,10 @@ All client files are in `backend/internal/clients/`. The chaining is in
 | 10 | TimeAPI.io | `time_client.go` | `LocalTime` | none |
 | 11 | AviationStack | `flight_client.go` | `StatusByFlightNumber`, `StatusByAirport`, `SearchFlights` | `AVIATIONSTACK_API_KEY` |
 | 12 | OpenSky Network | `flight_client.go` | `StatusByFlightNumber` (fallback) | none |
+| 13 | Google News RSS | `news_client.go` | `Search`, `ParseNewsRSS` | none |
+| 14 | Mastodon (public timelines) | `mastodon_client.go` | `TagTimeline` | none |
+| 15 | Bank of Algeria (daily rates page) | `exchange_client.go` | `EURRate`, `ParseEURRate` | none |
+| 16 | Page watcher (SHA-256 of public pages) | `pagewatch_client.go` | `Fingerprint`, `VisibleText` | none |
 
 `common.go` is not an API: it holds the HTTP helper `doRequest` that times each call and
 reports it to the `Recorder`, which `services/api_logger.go` turns into `api_call_logs` rows.
@@ -81,7 +85,7 @@ reports it to the `Recorder`, which `services/api_logger.go` turns into `api_cal
 | Request | `POST https://api.tavily.com/search`, header `Authorization: Bearer <key>` |
 | Inputs | JSON `query`, `search_depth=basic`, `max_results`, `exclude_domains` (booking platforms and social networks, for the website search) |
 | Parsing | `results[]`: `title`, `url`, `content`, `score`. `FindHotelWebsite` returns the root URL of the first result that is not a booking platform |
-| Triggered | `FindHotelWebsite`: "Get contact details" button, only when the hotel has no website yet. `SearchEvents`: trip search, on a cache miss for (destination, month) |
+| Triggered | `FindHotelWebsite`: "Enrich info" button, only when the hotel has no website yet. `SearchEvents`: trip search, on a cache miss for (destination, month) |
 | Inputs come from | `hotels.name` and `destinations.name/country`, rows produced by Overpass, Geoapify or a manual entry |
 | Output goes to | `hotels.website`, which is the input of the scraper; `activities` rows with `category = event`, `source_api = tavily`, `event_date = YYYY-MM` |
 
@@ -93,7 +97,7 @@ reports it to the `Recorder`, which `services/api_logger.go` turns into `api_cal
 | Inputs | A website URL from OpenStreetMap tags, Tavily, or typed by the agency |
 | Parsing (goquery) | e-mail: `a[href^="mailto:"]`, else a pattern in the text. Phone: `a[href^="tel:"]`, else an international number in the text. Description: `meta[name=description]` or `og:description`. Image: `og:image` resolved to an absolute URL |
 | Safety | http/https only, 2 MiB read at most, booking platforms and social networks refused (including through redirects), private and loopback addresses refused, every failure returned as an error |
-| Triggered | "Get contact details" button, unless the hotel was enriched in the last 7 days |
+| Triggered | "Enrich info" button, unless the hotel was enriched in the last 7 days |
 | Output goes to | `hotels.email`, `phone` (only if empty), `description`, `image_url`, `enriched_at` |
 
 ### 7 and 8. Open-Meteo Forecast and Archive: `weather_client.go`, `TripWeather(ctx, lat, lon, checkIn, checkOut, today)`
@@ -108,7 +112,7 @@ reports it to the `Recorder`, which `services/api_logger.go` turns into `api_cal
 | Parsing | Parallel arrays under `daily` and `hourly` into `DailyWeather[]` and `HourlyWeather[]`. Archive days are averaged into `SeasonalAverage` (average high, average low, total rain, rainy days) and the report is labelled `historical_average` |
 | Triggered | Every trip search (not cached) |
 | Inputs come from | `destinations.lat/lon` and the validated trip dates |
-| Output goes to | The weather card of the Plan a trip page |
+| Output goes to | The weather panel of Trip Explorer |
 
 ### 9. Open-Meteo Geocoding: `weather_client.go`, `GeocodeCity(ctx, city)`
 
@@ -138,7 +142,7 @@ reports it to the `Recorder`, which `services/api_logger.go` turns into `api_cal
 | `SearchFlights(ctx, origin, destination, departureDate, returnDate, today)` | `GET /v1/flightsFuture` for dates more than 7 days ahead (paid plans), otherwise `GET /v1/flights` | `iataCode`, `type=departure`, `date`; or `dep_iata`, `arr_iata`, `limit=50` | `FlightOffer[]` for the outbound leg and, when a return date is given, for the reverse route |
 
 Errors arrive as `{"error":{"code","message"}}` and are returned as readable messages.
-Triggered from the Flights page. A selected flight is written to `bookings.flight_number`,
+Triggered from the Flights tab. A selected flight is written to `bookings.flight_number`,
 `return_flight_number`, `flight_origin`, `flight_destination`, `flight_departure_date`,
 `flight_return_date`, after the flight date rules of the validator.
 
@@ -151,6 +155,58 @@ Triggered from the Flights page. A selected flight is written to `bookings.fligh
 | Parsing | `states[]` arrays: index 1 callsign, 2 origin country, 5 longitude, 6 latitude, 7 altitude, 8 on ground, 9 speed, 10 heading |
 | Triggered | Flight status by number when AviationStack has no key or fails |
 | Limits | Live position only: no schedule, gate or delay |
+
+### Strategic watch (13 to 16): `services/veille_service.go`
+
+The four sources below need no key and no account. `VeilleService.Run` calls them in
+parallel every `VEILLE_INTERVAL_MINUTES` (60 by default, started in `main.go`) and when the
+user clicks **Check now** in the Veille tab. The tab only reads SQLite (`GET /api/veille`).
+
+| Watch of the course | Data |
+| --- | --- |
+| Technology | APS page on tourism innovation + Google News "numérique, paiement, réservation" |
+| Competitive | TourRadar, Nomade Aventure and Terres d'Aventure pages |
+| Commercial | 8 Algerian agency and tour pages + Google News "vol, hôtel, tarif" |
+| Societal | France Diplomatie entry and safety pages + Google News "visa, sécurité" |
+
+### 13. Google News RSS: `news_client.go`, `Search(ctx, query)`
+
+| | |
+| --- | --- |
+| Request | `GET https://news.google.com/rss/search?q=<query>&hl=fr&gl=DZ&ceid=DZ:fr` |
+| Inputs | one query per feed (`media`, `technologie`, `commerciale`, `societale`, see `veille_sources.go`); for events, `<city> festival OR concert OR exposition OR salon <month> <year>` |
+| Parsing | RSS 2.0 `item`: `title`, `link`, `pubDate` (RFC 1123), `source` and its `url` attribute (the publisher) |
+| Filter | `SelectNews`: publisher in a fixed list, title (without " - Publisher") about travel AND Algeria, less than 90 days old; topic feeds also need a topic word. For events: the city as a whole word of the title, less than 120 days old |
+| Output | `feed_items` (feed, url unique per feed, title, source, published_at, first_seen_at); events: `activities` with `source_api = google_news`, category `event` |
+| Triggered | Watch run; trip search on an events cache miss when Tavily has no key or fails |
+
+### 14. Mastodon: `mastodon_client.go`, `TagTimeline(ctx, tag)`
+
+| | |
+| --- | --- |
+| Request | `GET https://mastodon.social/api/v1/timelines/tag/<tag>?limit=40` |
+| Inputs | hashtags `Algerie`, `Algeria`, `Djanet`, `Sahara`, `Timimoun` |
+| Parsing | `content` (HTML, reduced to 240 characters of text), `url`, `created_at`, `account.display_name` |
+| Filter | `SocialRelevant`: a travel word or an Algerian destination, and not Western Sahara politics or music playlists; less than 90 days old |
+| Output | `feed_items` with feed `social` |
+
+### 15. Bank of Algeria: `exchange_client.go`, `EURRate(ctx)`
+
+| | |
+| --- | --- |
+| Request | `GET https://www.bank-of-algeria.dz/taux-de-change-journalier/` (HTML) |
+| Parsing | goquery: in each table, the quotation date (`DD-MM-YYYY`) and the cell that follows `EUR` (the row holds currency/rate pairs: `USD 137.04 EUR 150.35 ...`) |
+| Checks | no future date, rate between 50 and 500; the stored rate is kept if the new one is older or moved by more than 20 % |
+| Output | `exchange_rates` (one row); `GET /api/rates/eur-dzd`; prices shown as "≈ … DZD" next to the euro price |
+
+### 16. Page watcher: `pagewatch_client.go`, `Fingerprint(ctx, url)`
+
+| | |
+| --- | --- |
+| Request | `GET <page>` over https, 15 s, at most 4 pages at once |
+| Parsing | `VisibleText`: comments, `script`, `style`, `svg`, `noscript` and tags removed, spaces normalised; under 80 characters counts as an error (bot-protection page) |
+| Output | `watched_pages.hash` (SHA-256) and `status`: `new` (first check), `unchanged`, `changed` (a `page_changes` row), `error` (reason: HTTP status, timeout, too short, unreachable; the previous hash is kept) |
+| Limits | A change means the readable text changed, not necessarily a new offer: some pages (TourRadar, APS) carry counters or "most read" blocks that change often |
 
 ## 3. The link between the APIs
 
@@ -183,10 +239,12 @@ flight number / airports + dates --> [11 AviationStack | 12 OpenSky] --> booking
 | User action | `trigger_action` in the log | APIs called | Cached in SQLite |
 | --- | --- | --- | --- |
 | Search trip | `trip_search` | Geocoding (miss only), TimeAPI.io, Open-Meteo, Overpass + Geoapify Places for hotels (miss only) and for activities (miss only), Tavily events (miss only) | destination: no expiry. Hotels, activities, events: 24 h per exact query |
-| Get contact details | `hotel_enrich` | Tavily (only if no website), scraper | 7 days per hotel |
+| Enrich info | `hotel_enrich` | Tavily (only if no website), scraper | 7 days per hotel |
 | Calculate routes | `route_calculation` | Geoapify Routing, one call per activity | no |
 | Check status | `flight_status` | AviationStack, or OpenSky | no |
 | Search flights | `flight_search` | AviationStack | no |
+| (every hour) | `veille_schedule` | Google News, Mastodon, Bank of Algeria, watched pages | results in `watched_pages`, `feed_items`, `exchange_rates` |
+| Check now (Veille tab) | `veille_refresh` | same as above | same as above |
 
 Steps after geocoding run in parallel (goroutines), since they only need the coordinates.
 
@@ -208,11 +266,16 @@ was spared. Adding `refresh=true` to `GET /api/trips/search` forces a miss.
 | --- | --- | --- |
 | `destinations` | `ResolveDestination` (geocoding) | `hotels`, `activities`, `bookings` (FK `destination_id`) |
 | `hotels` | `upsertHotels` (Overpass, Geoapify), `EnrichHotel` (Tavily, scraper), `HotelService` (manual CRUD) | `bookings.hotel_id` (FK, delete restricted) |
-| `activities` | `upsertActivities` (Overpass, Geoapify), `eventsFor` (Tavily) | `booking_activities.activity_id` |
+| `activities` | `upsertActivities` (Overpass, Geoapify), `eventsFor` (Tavily), `newsEventsFor` (Google News) | `booking_activities.activity_id` |
 | `bookings` | `BookingService` | `booking_activities.booking_id` (FK, cascade) |
 | `booking_activities` | `BookingService.Create`, `AddActivity`, `RemoveActivity` | |
 | `api_call_logs` | `APILogger.RecordCall` (real calls), `RecordCacheHit` (avoided calls) | read by `GET /api/logs` |
 | `sync_records` | `markSynced` | read by `isFresh` |
+| `watched_pages` | `VeilleService.seedSources`, `recordPage` | `page_changes.watched_page_id` (FK, cascade) |
+| `page_changes` | `recordPage` (30 most recent kept) | |
+| `feed_items` | `saveFeed` (unique on `feed, url`) | read by `GET /api/veille` |
+| `feed_statuses` | `saveFeed` (last result of each feed) | |
+| `exchange_rates` | `refreshRate` (one row) | read by `GET /api/rates/eur-dzd` |
 
 Hotels and activities carry two references: the internal primary key `id`, used by foreign
 keys, and the unique composite key `(source_api, external_id)`, used as the conflict target
@@ -245,6 +308,10 @@ of the upsert so that fetching the same place again updates its row.
 | `GET /api/logs` | `LogHandler.List` | `limit`, `api_name`, `trigger` |
 | `DELETE /api/logs` | `LogHandler.Clear` | |
 | `GET /api/meta/apis` | `LogHandler.Catalog` | API to file map and key status |
+| `GET /api/veille` | `VeilleHandler.Report` | last watch results, read from SQLite |
+| `POST /api/veille/refresh` | `VeilleHandler.Refresh` | runs the watch now (409 if one is running) |
+| `GET /api/veille/export.csv` | `VeilleHandler.Export` | every observation, `;`-separated, UTF-8 with BOM |
+| `GET /api/rates/eur-dzd` | `VeilleHandler.Rate` | last Bank of Algeria EUR rate, or `null` |
 | `GET /api/health` | inline | liveness |
 
 Status codes: `400` validation (per-field messages), `404` unknown record or city, `409`

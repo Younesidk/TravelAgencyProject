@@ -2,8 +2,8 @@ package models
 
 import "time"
 
-// Activity is a point of interest (Overpass / Geoapify) or a local event
-// found by Tavily. Like Hotel it has an internal ID plus the unique composite
+// Activity is a point of interest (Overpass / Nominatim) or a local event
+// found in the news (Google News RSS). Like Hotel it has an internal ID plus the unique composite
 // key (SourceAPI, ExternalID) used for upserts.
 type Activity struct {
 	ID            uint         `gorm:"primaryKey" json:"id"`
@@ -20,7 +20,7 @@ type Activity struct {
 	Website      string  `gorm:"size:500" json:"website"`
 	OpeningHours string  `gorm:"size:300" json:"opening_hours"`
 	Description  string  `gorm:"size:1000" json:"description"`
-	// EventDate is the travel month ("YYYY-MM") a Tavily event was found for.
+	// EventDate is the travel month ("YYYY-MM") an event was found for.
 	// It is empty for permanent points of interest.
 	EventDate string    `gorm:"size:10;index" json:"event_date"`
 	CreatedAt time.Time `json:"created_at"`

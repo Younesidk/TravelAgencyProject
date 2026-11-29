@@ -16,7 +16,7 @@ import type { WeatherReport } from "../../types";
 import { useI18n } from "../../i18n";
 import type { Key } from "../../i18n";
 import { monthName, number, prettyDate, temperature } from "../../lib/format";
-import { Badge, Card, Note } from "../ui";
+import { Badge, Card, Notice } from "../ui";
 
 /** WMO weather code -> icon and translated description. */
 function describe(code: number): { icon: LucideIcon; label: Key } {
@@ -44,8 +44,8 @@ export function WeatherPanel({ weather }: { weather: WeatherReport | null }) {
 
   if (!weather) {
     return (
-      <Card className="p-5">
-        <h3 className="flex items-center gap-2 font-semibold text-ink">
+      <Card className="p-4">
+        <h3 className="flex items-center gap-2 font-semibold">
           <CloudSun className="size-4 text-brand" aria-hidden /> {t("weather.title")}
         </h3>
         <p className="mt-2 text-sm text-muted">{t("weather.unavailable")}</p>
@@ -60,10 +60,9 @@ export function WeatherPanel({ weather }: { weather: WeatherReport | null }) {
   const lastForecastDay = weather.daily[weather.daily.length - 1]?.date ?? "";
 
   // The texts are built here from the data, so they follow the chosen language.
-  const label =
-    historical && average
-      ? t("weather.historicalLabel", { month: monthName(average.reference_start), year: referenceYear })
-      : "";
+  const label = historical && average
+    ? t("weather.historicalLabel", { month: monthName(average.reference_start), year: referenceYear })
+    : t("weather.forecastLabel");
   const notice = !weather.notice
     ? ""
     : historical
@@ -71,9 +70,9 @@ export function WeatherPanel({ weather }: { weather: WeatherReport | null }) {
       : t("weather.forecastLimit", { days: 16, date: prettyDate(lastForecastDay) });
 
   return (
-    <Card className="p-5">
+    <Card className="p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="flex items-center gap-2 font-semibold text-ink">
+        <h3 className="flex items-center gap-2 font-semibold">
           {historical ? (
             <History className="size-4 text-brand" aria-hidden />
           ) : (
@@ -85,8 +84,13 @@ export function WeatherPanel({ weather }: { weather: WeatherReport | null }) {
           {historical ? t("weather.historicalBadge") : t("weather.forecastBadge")}
         </Badge>
       </div>
-      {label && <p className="mt-1 text-[13px] text-muted">{label}</p>}
-      {notice && <Note className="mt-2">{notice}</Note>}
+      <p className="mt-1 text-[13px] text-muted">{label}</p>
+
+      {notice && (
+        <Notice tone="warn" className="mt-3">
+          {notice}
+        </Notice>
+      )}
 
       {historical && average && (
         <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -122,7 +126,7 @@ export function WeatherPanel({ weather }: { weather: WeatherReport | null }) {
               </span>
             </>
           );
-          const base = "flex w-28 shrink-0 flex-col items-center rounded-xl border px-2 py-2.5 text-center";
+          const base = "flex w-28 shrink-0 flex-col items-center rounded-md border px-2 py-2 text-center";
           return historical ? (
             <div key={day.date} className={`${base} border-line bg-paper/60`}>
               {content}
@@ -148,7 +152,7 @@ export function WeatherPanel({ weather }: { weather: WeatherReport | null }) {
         <div className="mt-3">
           <p className="text-[13px] font-medium text-ink">
             {t("weather.hourByHour", { date: prettyDate(selectedDay) })}{" "}
-            <span className="font-normal text-muted">{t("weather.localTimeIn")}</span>
+            <span className="font-normal text-muted">{t("weather.localTimeIn", { zone: weather.timezone })}</span>
           </p>
           <div className="mt-1.5 overflow-x-auto">
             <table className="w-full min-w-max border-separate border-spacing-0 text-center text-xs">
@@ -210,9 +214,9 @@ export function WeatherPanel({ weather }: { weather: WeatherReport | null }) {
 
 function Figure({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-xl border border-line bg-paper/60 px-3 py-2">
+    <div className="rounded-md border border-line bg-paper/60 px-3 py-2">
       <dt className="text-xs text-muted">{label}</dt>
-      <dd className="text-lg font-semibold">{value}</dd>
+      <dd className="font-mono text-lg font-semibold">{value}</dd>
     </div>
   );
 }

@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -92,7 +93,7 @@ func (e *HTTPStatusError) Error() string {
 	return fmt.Sprintf("%s answered HTTP %d: %s", e.API, e.Status, e.Body)
 }
 
-// POI is a hotel or an activity as returned by Overpass or Geoapify Places.
+// POI is a hotel or an activity as returned by Overpass or Nominatim.
 type POI struct {
 	SourceAPI    string
 	ExternalID   string
@@ -234,6 +235,29 @@ func snippet(body []byte, max int) string {
 	return s
 }
 
+// RouteModes lists the travel modes the route estimator accepts.
+var RouteModes = []string{"drive", "transit", "walk", "bicycle"}
+
+// Average door-to-door speeds used to estimate a travel time from a distance
+// (km/h), and the factor from straight line to real road length.
+var (
+	travelSpeedKmh = map[string]float64{"walk": 4.5, "bicycle": 14, "drive": 28, "transit": 18}
+	detourFactor   = 1.3
+)
+
+// EstimateTravel estimates the road distance (metres) and the travel time
+// (seconds) between two points from their straight-line distance.
+func EstimateTravel(fromLat, fromLon, toLat, toLon float64, mode string) (distanceM, durationS float64) {
+	distanceM = HaversineMeters(fromLat, fromLon, toLat, toLon) * detourFactor
+	speed, ok := travelSpeedKmh[mode]
+	if !ok {
+		speed = travelSpeedKmh["walk"]
+	}
+	return distanceM, distanceM / (speed * 1000 / 3600)
+}
+
+func formatCoord(v float64) string { return strconv.FormatFloat(v, 'f', 6, 64) }
+
 // HaversineMeters returns the great-circle distance between two coordinates.
 func HaversineMeters(lat1, lon1, lat2, lon2 float64) float64 {
 	const earthRadius = 6371000.0
@@ -259,4 +283,14 @@ func parseStars(raw string) int {
 		return stars
 	}
 	return 0
+}
+
+// firstNonEmpty returns the first value that is not blank, trimmed.
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v = strings.TrimSpace(v); v != "" {
+			return v
+		}
+	}
+	return ""
 }

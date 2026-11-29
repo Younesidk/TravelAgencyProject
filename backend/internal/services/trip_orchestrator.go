@@ -15,17 +15,17 @@ package services
 //
 //  A. On SEARCH (Trip Explorer, "Search" button)          -> SearchTrip
 //
-//     1. Geocoding (Geoapify, or Open-Meteo Geocoding when there is no key)
+//     1. Open-Meteo Geocoding
 //          only on a CACHE MISS: the city is not yet in `destinations`.
 //     2. TimeAPI.io           every search (the current time cannot be cached)
 //     3. Open-Meteo Forecast  every search, when the trip starts within 16 days
 //        Open-Meteo Archive   every search, when the trip starts later
-//     4. Overpass + Geoapify Places (hotels)
+//     4. Overpass + Nominatim (hotels)
 //          only on a CACHE MISS: no fresh sync record for
 //          (destination, radius, min_stars). Otherwise `hotels` is read.
-//     5. Overpass + Geoapify Places (activities of the chosen category)
+//     5. Overpass + Nominatim (activities of the chosen category)
 //          only on a CACHE MISS for (destination, category, radius).
-//     6. Tavily (events of the travel month)
+//     6. Google News RSS (events of the travel month)
 //          only on a CACHE MISS for (destination, month).
 //
 //     Steps 2 to 6 run in parallel: they all depend on step 1 only.
@@ -34,13 +34,15 @@ package services
 //  B. ON DEMAND (button click)
 //
 //     "Enrich info" on a hotel                             -> EnrichHotel
-//        Tavily   only if the hotel has no website yet
-//        Scraper  always, unless the hotel was enriched recently (cache hit)
+//        Scraper  reads the hotel's website (from OpenStreetMap or typed by
+//                 the agency), unless the hotel was enriched recently
 //     "Calculate routes"                                   -> CalculateRoutes
-//        Geoapify Routing, one call per selected activity
+//        no API: distance and time are estimated from the coordinates
 //     Flights tab                                          -> clients.FlightClient
-//        AviationStack / OpenSky, called from the flight handler; flights do
-//        not depend on any other API so they need no orchestration.
+//        OpenSky Network, called from the flight handler; flights do not
+//        depend on any other API so they need no orchestration.
+//
+//  Every API used here is public and needs no key.
 //
 // -----------------------------------------------------------------------------
 // HOW does data flow between the APIs?
@@ -49,30 +51,22 @@ package services
 //   city name (user input)
 //        |
 //        v
-//   [Geoapify Geocoding] ---> destinations(lat, lon, country, timezone)
+//   [Open-Meteo Geocoding] ---> destinations(lat, lon, country, timezone)
 //        |
 //        |  lat/lon                      radius, category, min_stars (user input)
 //        +----------> [Overpass]         ---+
-//        +----------> [Geoapify Places]  ---+--> de-duplicated --> UPSERT hotels / activities
+//        +----------> [Nominatim]        ---+--> de-duplicated --> UPSERT hotels / activities
 //        |                                        on (source_api, external_id)
 //        +----------> [Open-Meteo]   + trip dates --> weather report
 //        +----------> [TimeAPI.io]                --> local time; timezone saved on the destination
 //        |
-//        |  city + country + travel month
-//        +----------> [Tavily events] --> UPSERT activities (category "event")
+//        |  city + travel month
+//        +----------> [Google News RSS] --> UPSERT activities (category "event")
 //
-//   hotels.name + destination.name          (rows produced by Overpass / Geoapify)
-//        |
-//        v
-//   [Tavily: find official website] --> hotels.website
+//   hotels.website                          (from OpenStreetMap or the agency)
 //        |
 //        v
 //   [Scraper: read that website]    --> hotels.email / phone / description / image_url / enriched_at
-//
-//   hotels.lat/lon + activities.lat/lon     (rows produced by Overpass / Geoapify)
-//        |
-//        v
-//   [Geoapify Routing] + travel mode --> distance and duration
 //
 // Every real call is recorded in `api_call_logs` by the clients (through
 // APILogger), and every avoided call is recorded here with cache_hit = true.
@@ -84,6 +78,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -113,10 +108,8 @@ const (
 
 	// Overpass runs on shared public servers that are often slow or busy. One
 	// lookup (every mirror included) gets a time budget, so a search never
-	// waits on it for long. When Geoapify Places can answer in its place the
-	// budget is short; when Overpass is the only provider it gets more time.
-	overpassBudgetWithBackup = 5 * time.Second
-	overpassBudgetAlone      = 25 * time.Second
+	// waits on it for long: Nominatim answers in its place.
+	overpassBudget = 5 * time.Second
 )
 
 // Values of the served_from field.
@@ -131,24 +124,25 @@ type TripOrchestrator struct {
 	log      *APILogger
 	cacheTTL time.Duration
 
-	geoapify *clients.GeoapifyClient
-	overpass *clients.OverpassClient
-	tavily   *clients.TavilyClient
-	scraper  *clients.ScraperClient
-	weather  *clients.WeatherClient
-	timeAPI  *clients.TimeClient
+	nominatim *clients.NominatimClient
+	overpass  *clients.OverpassClient
+	scraper   *clients.ScraperClient
+	weather   *clients.WeatherClient
+	timeAPI   *clients.TimeClient
+	news      *clients.NewsClient
 }
 
 // NewTripOrchestrator wires the orchestrator.
 func NewTripOrchestrator(
 	db *gorm.DB, log *APILogger, cacheTTL time.Duration,
-	geoapify *clients.GeoapifyClient, overpass *clients.OverpassClient, tavily *clients.TavilyClient,
+	nominatim *clients.NominatimClient, overpass *clients.OverpassClient,
 	scraper *clients.ScraperClient, weather *clients.WeatherClient, timeAPI *clients.TimeClient,
+	news *clients.NewsClient,
 ) *TripOrchestrator {
 	return &TripOrchestrator{
 		db: db, log: log, cacheTTL: cacheTTL,
-		geoapify: geoapify, overpass: overpass, tavily: tavily,
-		scraper: scraper, weather: weather, timeAPI: timeAPI,
+		nominatim: nominatim, overpass: overpass,
+		scraper: scraper, weather: weather, timeAPI: timeAPI, news: news,
 	}
 }
 
@@ -299,33 +293,14 @@ func (o *TripOrchestrator) ResolveDestination(ctx context.Context, query string,
 	lookup := o.db.Where("search_key = ? OR name_key = ?", key, key).First(&existing)
 	switch {
 	case lookup.Error == nil && !force:
-		api, file := "Geoapify Geocoding", "geoapify_client.go"
-		if existing.SourceAPI == "open-meteo" {
-			api, file = "Open-Meteo Geocoding", "weather_client.go"
-		}
-		o.log.RecordCacheHit(ctx, api, file, "destinations", fmt.Sprintf("text=%q", query))
+		o.log.RecordCacheHit(ctx, "Open-Meteo Geocoding", "weather_client.go", "destinations", fmt.Sprintf("text=%q", query))
 		return &existing, true, nil, nil
 	case lookup.Error != nil && !errors.Is(lookup.Error, gorm.ErrRecordNotFound):
 		return nil, false, nil, fmt.Errorf("read destinations: %w", lookup.Error)
 	}
 
-	// Cache miss: geocode. Geoapify is preferred; Open-Meteo Geocoding keeps
-	// the application usable when no Geoapify key is configured.
-	var geo *clients.GeocodeResult
-	if o.geoapify.Configured() {
-		geo, err = o.geoapify.Geocode(ctx, query)
-		if err != nil && !errors.Is(err, clients.ErrNoMatch) {
-			m := messages.New("geocoding.geoapify_failed",
-				"Geoapify Geocoding failed ("+err.Error()+"); Open-Meteo Geocoding was used instead.", "error", err.Error())
-			notice = &m
-			geo, err = o.weather.GeocodeCity(ctx, query)
-		}
-	} else {
-		m := messages.New("geocoding.no_geoapify_key",
-			"GEOAPIFY_API_KEY is not set: the city was located with Open-Meteo Geocoding instead of Geoapify.")
-		notice = &m
-		geo, err = o.weather.GeocodeCity(ctx, query)
-	}
+	// Cache miss: geocode with Open-Meteo (no key).
+	geo, err := o.weather.GeocodeCity(ctx, query)
 	if err != nil {
 		return nil, false, nil, err
 	}
@@ -364,17 +339,15 @@ func (o *TripOrchestrator) hotelsFor(ctx context.Context, dest *models.Destinati
 	// CACHE HIT: SQLite has a fresh copy of exactly this query.
 	if !force && o.isFresh(cacheKey) {
 		o.log.RecordCacheHit(ctx, "Overpass API", "overpass_client.go", "hotels", params)
-		if o.geoapify.Configured() {
-			o.log.RecordCacheHit(ctx, "Geoapify Places", "geoapify_client.go", "hotels", params)
-		}
+		o.log.RecordCacheHit(ctx, "Nominatim (OpenStreetMap)", "nominatim_client.go", "hotels", params)
 		return o.loadHotels(dest, radiusM, minStars, ServedFromCache), true, nil
 	}
 
 	// CACHE MISS: ask both providers at the same time.
 	var (
-		wg                      sync.WaitGroup
-		fromOverpass, fromGeo   []clients.POI
-		errOverpass, errGeoapfy error
+		wg                          sync.WaitGroup
+		fromOverpass, fromNominatim []clients.POI
+		errOverpass, errNominatim   error
 	)
 	wg.Add(1)
 	go func() {
@@ -383,20 +356,18 @@ func (o *TripOrchestrator) hotelsFor(ctx context.Context, dest *models.Destinati
 		defer cancel()
 		fromOverpass, errOverpass = o.overpass.FetchHotels(overpassCtx, dest.Lat, dest.Lon, radiusM, minStars)
 	}()
-	if o.geoapify.Configured() {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			fromGeo, errGeoapfy = o.geoapify.SearchHotels(ctx, dest.Lat, dest.Lon, radiusM, minStars)
-		}()
-	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		fromNominatim, errNominatim = o.nominatim.SearchHotels(ctx, dest.Lat, dest.Lon, radiusM, minStars)
+	}()
 	wg.Wait()
 
-	notices := providerNotices("hotels", "", o.geoapify.Configured(), true, errOverpass, errGeoapfy)
-	atLeastOneAnswered := errOverpass == nil || (o.geoapify.Configured() && errGeoapfy == nil)
+	notices := providerNotices("hotels", "", errOverpass, errNominatim)
+	atLeastOneAnswered := errOverpass == nil || errNominatim == nil
 
 	if atLeastOneAnswered {
-		pois := mergePOIs(fromOverpass, fromGeo)
+		pois := mergePOIs(fromOverpass, fromNominatim)
 		if err := o.upsertHotels(dest.ID, pois); err != nil {
 			notices = append(notices, messages.New("db.save_failed", "Hotels could not be saved to SQLite: "+err.Error(), "kind", "hotels", "error", err.Error()))
 		} else {
@@ -483,16 +454,14 @@ func (o *TripOrchestrator) activitiesFor(ctx context.Context, dest *models.Desti
 
 	if !force && o.isFresh(cacheKey) {
 		o.log.RecordCacheHit(ctx, "Overpass API", "overpass_client.go", "activities", params)
-		if o.geoapify.Configured() {
-			o.log.RecordCacheHit(ctx, "Geoapify Places", "geoapify_client.go", "activities", params)
-		}
+		o.log.RecordCacheHit(ctx, "Nominatim (OpenStreetMap)", "nominatim_client.go", "activities", params)
 		return o.loadActivities(dest, radiusM, category, ServedFromCache), true, nil
 	}
 
 	var (
-		wg                      sync.WaitGroup
-		fromOverpass, fromGeo   []clients.POI
-		errOverpass, errGeoapfy error
+		wg                          sync.WaitGroup
+		fromOverpass, fromNominatim []clients.POI
+		errOverpass, errNominatim   error
 	)
 	wg.Add(1)
 	go func() {
@@ -501,20 +470,18 @@ func (o *TripOrchestrator) activitiesFor(ctx context.Context, dest *models.Desti
 		defer cancel()
 		fromOverpass, errOverpass = o.overpass.FetchActivities(overpassCtx, dest.Lat, dest.Lon, radiusM, category)
 	}()
-	if o.geoapify.Configured() {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			fromGeo, errGeoapfy = o.geoapify.SearchActivities(ctx, dest.Lat, dest.Lon, radiusM, category)
-		}()
-	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		fromNominatim, errNominatim = o.nominatim.SearchActivities(ctx, dest.Lat, dest.Lon, radiusM, category)
+	}()
 	wg.Wait()
 
-	notices := providerNotices("activities", category, o.geoapify.Configured(), false, errOverpass, errGeoapfy)
-	atLeastOneAnswered := errOverpass == nil || (o.geoapify.Configured() && errGeoapfy == nil)
+	notices := providerNotices("activities", category, errOverpass, errNominatim)
+	atLeastOneAnswered := errOverpass == nil || errNominatim == nil
 
 	if atLeastOneAnswered {
-		pois := mergePOIs(fromOverpass, fromGeo)
+		pois := mergePOIs(fromOverpass, fromNominatim)
 		if err := o.upsertActivities(dest.ID, pois); err != nil {
 			notices = append(notices, messages.New("db.save_failed", "Activities could not be saved to SQLite: "+err.Error(), "kind", "activities", "error", err.Error()))
 		} else {
@@ -589,39 +556,44 @@ func (o *TripOrchestrator) eventsFor(ctx context.Context, dest *models.Destinati
 	params := fmt.Sprintf("destination=%s month=%s", dest.Name, month)
 
 	if !force && o.isFresh(cacheKey) {
-		o.log.RecordCacheHit(ctx, "Tavily Search", "tavily_client.go", "activities (events)", params)
+		o.log.RecordCacheHit(ctx, "Google News RSS", "news_client.go", "activities (events)", params)
 		return o.loadEvents(dest, month, ServedFromCache), true, nil
 	}
+	return o.newsEventsFor(ctx, dest, checkIn, cacheKey)
+}
 
-	if !o.tavily.Configured() {
-		cached := o.loadEvents(dest, month, ServedFromCache)
-		return cached, len(cached) > 0, []messages.Message{messages.New("events.no_tavily_key",
-			"TAVILY_API_KEY is not set: local events for the travel month cannot be searched. Add the key to backend/.env to enable them.")}
-	}
-
-	results, err := o.tavily.SearchEvents(ctx, dest.Name, dest.Country, checkIn.Month(), checkIn.Year())
+// newsEventsFor looks for local events of the travel month in Google News:
+// articles whose title names the city.
+func (o *TripOrchestrator) newsEventsFor(ctx context.Context, dest *models.Destination, checkIn time.Time, cacheKey string) ([]ActivityView, bool, []messages.Message) {
+	month := checkIn.Format("2006-01")
+	query := fmt.Sprintf("%s festival OR concert OR exposition OR salon %s %d", dest.Name, frenchMonths[checkIn.Month()-1], checkIn.Year())
+	items, err := o.news.Search(ctx, query)
 	if err != nil {
 		cached := o.loadEvents(dest, month, ServedFromCache)
-		return cached, len(cached) > 0, []messages.Message{messages.New("events.failed", "Tavily events search failed: "+err.Error(), "error", err.Error())}
+		return cached, len(cached) > 0, []messages.Message{messages.New("events.failed", "Events search failed: "+err.Error(), "error", err.Error())}
 	}
 
-	rows := make([]models.Activity, 0, len(results))
-	for _, r := range results {
-		if strings.TrimSpace(r.Title) == "" || r.URL == "" {
+	rows := make([]models.Activity, 0, 8)
+	// The city must be a whole word of the title: "Oran" is not "ORAN.E".
+	city := regexp.MustCompile(`(^|[^\pL])` + regexp.QuoteMeta(fold(dest.Name)) + `($|[^\pL.])`)
+	for _, item := range items {
+		// Google News writes "Title - Publisher": the publisher is shown apart.
+		title := strings.TrimSpace(publisherSuffix.Split(item.Title, 2)[0])
+		// Keep recent articles that name the city in their title.
+		if len(rows) == 8 || !city.MatchString(fold(title)) || time.Since(item.Date) > 120*24*time.Hour {
 			continue
 		}
-		// An event has no API identifier: its URL and month identify it.
-		digest := sha1.Sum([]byte(r.URL))
+		digest := sha1.Sum([]byte(item.URL))
 		rows = append(rows, models.Activity{
 			ExternalID:    hex.EncodeToString(digest[:8]) + "@" + month,
-			SourceAPI:     models.SourceTavily,
+			SourceAPI:     models.SourceGoogleNews,
 			DestinationID: dest.ID,
-			Name:          truncate(r.Title, 300),
+			Name:          truncate(title, 300),
 			Category:      "event",
 			Lat:           dest.Lat,
 			Lon:           dest.Lon,
-			Website:       truncate(r.URL, 500),
-			Description:   truncate(r.Content, 600),
+			Website:       truncate(item.URL, 500),
+			Description:   truncate(item.Source+" · "+item.Date.Format("02/01/2006"), 600),
 			EventDate:     month,
 		})
 	}
@@ -638,6 +610,8 @@ func (o *TripOrchestrator) eventsFor(ctx context.Context, dest *models.Destinati
 	return o.loadEvents(dest, month, ServedFromLive), false, nil
 }
 
+var frenchMonths = []string{"janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"}
+
 func (o *TripOrchestrator) loadEvents(dest *models.Destination, month, servedFrom string) []ActivityView {
 	var events []models.Activity
 	if err := o.db.Where("destination_id = ? AND category = ? AND event_date = ?", dest.ID, "event", month).
@@ -652,7 +626,7 @@ func (o *TripOrchestrator) loadEvents(dest *models.Destination, month, servedFro
 }
 
 // =============================================================================
-// Flow B: on-demand hotel enrichment  (hotel row -> Tavily -> Scraper -> hotel row)
+// Flow B: on-demand hotel enrichment  (hotel row -> Scraper -> hotel row)
 // =============================================================================
 
 // EnrichResult is the answer to an enrichment request.
@@ -665,11 +639,9 @@ type EnrichResult struct {
 
 // EnrichHotel completes a hotel row with data from its official website.
 //
-//  1. Input: the hotel name and its destination, both already in SQLite
-//     (they came from Overpass, Geoapify, or a manual entry).
-//  2. Tavily is called only when the row has no website: name + city ->
-//     official website URL, saved to hotels.website.
-//  3. The scraper reads that URL -> e-mail, phone, description, image,
+//  1. Input: the hotel's website, already in SQLite (from OpenStreetMap
+//     through Overpass or Nominatim, or typed by the agency).
+//  2. The scraper reads that URL -> e-mail, phone, description, image,
 //     saved to the same row together with enriched_at.
 func (o *TripOrchestrator) EnrichHotel(ctx context.Context, hotelID uint, force bool) (*EnrichResult, error) {
 	var hotel models.Hotel
@@ -688,43 +660,25 @@ func (o *TripOrchestrator) EnrichHotel(ctx context.Context, hotelID uint, force 
 	// CACHE HIT: enriched recently, nothing to call.
 	if !force && hotel.EnrichedAt != nil && time.Since(*hotel.EnrichedAt) < enrichmentTTL {
 		params := fmt.Sprintf("hotel_id=%d name=%q", hotel.ID, hotel.Name)
-		o.log.RecordCacheHit(ctx, "Tavily Search", "tavily_client.go", "hotels", params)
 		o.log.RecordCacheHit(ctx, "HTML Scraper (goquery)", "scraper_client.go", "hotels", params)
 		result.Cached = true
 		step("enrich.cached", "SQLite: already enriched on "+hotel.EnrichedAt.Format("2006-01-02 15:04")+", no API call", "date", hotel.EnrichedAt.Format("2006-01-02 15:04"))
 		return result, nil
 	}
 
-	// Step 2: find the official website (Tavily), unless OSM already had it.
+	// The website comes from OpenStreetMap or from the agency (Hotels tab).
 	website := hotel.Website
 	if website != "" && websiteIsNonOfficial(website) {
-		website = "" // a booking-platform link is not an official site: search again
+		website = "" // a booking-platform link is not the hotel's own site
 	}
 	if website == "" {
-		city, country := "", ""
-		if hotel.Destination != nil {
-			city, country = hotel.Destination.Name, hotel.Destination.Country
-		}
-		found, err := o.tavily.FindHotelWebsite(ctx, hotel.Name, city, country)
-		if err != nil {
-			return nil, err
-		}
-		if found == "" {
-			step("enrich.tavily_none", "Tavily: no official website found")
-			notice("enrich.no_website", "Tavily found no official website for this hotel, so there was nothing to scrape. You can type a website in the Hotels Database Manager and enrich again.")
-			return result, nil
-		}
-		website = found
-		hotel.Website = found
-		if err := o.db.Model(&models.Hotel{}).Where("id = ?", hotel.ID).Update("website", found).Error; err != nil {
-			return nil, fmt.Errorf("save website: %w", err)
-		}
-		step("enrich.tavily_found", "Tavily: official website found, saved to hotels.website")
-	} else {
-		step("enrich.website_known", "SQLite: website already known, Tavily not called")
+		step("enrich.no_website_known", "No website known for this hotel")
+		notice("enrich.no_website", "This hotel has no website in OpenStreetMap. You can type its website in the Hotels Database and enrich again.")
+		return result, nil
 	}
+	step("enrich.website_known", "Website known, reading it")
 
-	// Step 3: read the website (scraper).
+	// Read the website (scraper).
 	scraped, err := o.scraper.ScrapeHotelSite(ctx, website)
 	if err != nil {
 		step("enrich.scraper_failed", "Scraper: failed")
@@ -781,7 +735,7 @@ func websiteIsNonOfficial(website string) bool {
 }
 
 // =============================================================================
-// Flow B: on-demand routing  (hotel row + activity rows -> Geoapify Routing)
+// Flow B: on-demand routing  (hotel row + activity rows -> estimate, no API)
 // =============================================================================
 
 // RouteLeg is the route from the hotel to one activity.
@@ -791,8 +745,8 @@ type RouteLeg struct {
 	Mode         string   `json:"mode"`
 	DistanceM    *float64 `json:"distance_m"`
 	DurationS    *float64 `json:"duration_s"`
-	// Source is "geoapify" for a real route, "straight_line" for the
-	// great-circle distance computed when Geoapify is unavailable.
+	// Source is "estimate": the straight-line distance times a detour factor,
+	// and a time from an average speed of the travel mode.
 	Source       string            `json:"source"`
 	Approximated bool              `json:"approximated"`
 	Error        *messages.Message `json:"error"`
@@ -807,8 +761,9 @@ type RouteResult struct {
 }
 
 // CalculateRoutes computes the route from a hotel to each selected activity.
-// The coordinates come from SQLite rows that Overpass / Geoapify Places
-// produced earlier; the travel mode comes from the user.
+// The coordinates come from SQLite rows that Overpass / Nominatim produced
+// earlier; the travel mode comes from the user. No API is called: road
+// routing services all need a key.
 func (o *TripOrchestrator) CalculateRoutes(ctx context.Context, hotelID uint, activityIDs []uint, mode string) (*RouteResult, error) {
 	var hotel models.Hotel
 	if err := o.db.First(&hotel, hotelID).Error; err != nil {
@@ -830,11 +785,8 @@ func (o *TripOrchestrator) CalculateRoutes(ctx context.Context, hotelID uint, ac
 	}
 
 	result := &RouteResult{Hotel: &hotel, Mode: mode, Legs: make([]RouteLeg, 0, len(activities))}
-	if !o.geoapify.Configured() {
-		m := messages.New("routes.no_geoapify_key", "GEOAPIFY_API_KEY is not set: road distances and travel times need Geoapify Routing. "+
-			"The straight-line distance is shown instead; add the key to backend/.env for real routes.")
-		result.Notice = &m
-	}
+	m := messages.New("routes.estimated", "Distances and times are estimates from the map positions (straight line plus 30 %, average speed of the travel mode).")
+	result.Notice = &m
 
 	for _, a := range activities {
 		leg := RouteLeg{ActivityID: a.ID, ActivityName: a.Name, Mode: mode}
@@ -842,20 +794,11 @@ func (o *TripOrchestrator) CalculateRoutes(ctx context.Context, hotelID uint, ac
 		case a.Category == "event":
 			m := messages.New("routes.event_no_location", "events found on the web have no exact location")
 			leg.Error = &m
-		case !o.geoapify.Configured():
-			leg.Source = "straight_line"
-			d := clients.HaversineMeters(hotel.Lat, hotel.Lon, a.Lat, a.Lon)
-			leg.DistanceM = &d
 		default:
-			route, err := o.geoapify.Route(ctx, hotel.Lat, hotel.Lon, a.Lat, a.Lon, mode)
-			if err != nil {
-				m := messages.From(err)
-				leg.Error = &m
-			} else {
-				leg.Source = "geoapify"
-				leg.DistanceM, leg.DurationS = &route.DistanceM, &route.DurationS
-				leg.Approximated = route.Approximated
-			}
+			distance, duration := clients.EstimateTravel(hotel.Lat, hotel.Lon, a.Lat, a.Lon, mode)
+			leg.Source = "estimate"
+			leg.DistanceM, leg.DurationS = &distance, &duration
+			leg.Approximated = true
 		}
 		result.Legs = append(result.Legs, leg)
 	}
@@ -887,18 +830,18 @@ func (o *TripOrchestrator) markSynced(cacheKey string, dest *models.Destination,
 	o.db.Model(&models.Destination{}).Where("id = ?", dest.ID).Update("last_synced_at", now)
 }
 
-// mergePOIs joins the Overpass and Geoapify lists without duplicates.
-// Geoapify Places is itself built on OpenStreetMap, so the same object often
-// comes back from both: it is recognised by its OSM reference, or by an
-// identical name at almost the same position. Overpass wins.
-func mergePOIs(fromOverpass, fromGeoapify []clients.POI) []clients.POI {
-	merged := make([]clients.POI, 0, len(fromOverpass)+len(fromGeoapify))
+// mergePOIs joins the Overpass and Nominatim lists without duplicates. Both
+// read OpenStreetMap, so the same object often comes back from both: it is
+// recognised by its OSM reference, or by an identical name at almost the same
+// position. Overpass wins.
+func mergePOIs(fromOverpass, fromNominatim []clients.POI) []clients.POI {
+	merged := make([]clients.POI, 0, len(fromOverpass)+len(fromNominatim))
 	seenRefs := make(map[string]bool, len(fromOverpass))
 	for _, p := range fromOverpass {
 		merged = append(merged, p)
 		seenRefs[p.OSMRef] = true
 	}
-	for _, g := range fromGeoapify {
+	for _, g := range fromNominatim {
 		if g.OSMRef != "" && seenRefs[g.OSMRef] {
 			continue
 		}
@@ -930,7 +873,7 @@ func samePlace(nameA string, latA, lonA float64, nameB string, latB, lonB float6
 
 // uniqueHotels keeps one row per hotel. mergePOIs removes duplicates inside
 // one search, but a hotel can still be stored twice when Overpass answered in
-// one search and Geoapify in another: each row has its own
+// one search and Nominatim in another: each row has its own
 // (source_api, external_id). Of two rows for the same place, the more
 // complete one is shown.
 func uniqueHotels(rows []models.Hotel) []models.Hotel {
@@ -1005,47 +948,25 @@ func uniqueActivities(rows []models.Activity) []models.Activity {
 // covers every mirror the client may try; cancelling it also stops the HTTP
 // request in flight, so the goroutine that made the call always returns.
 func (o *TripOrchestrator) overpassContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	budget := overpassBudgetAlone
-	if o.geoapify.Configured() {
-		budget = overpassBudgetWithBackup
-	}
-	return context.WithTimeout(ctx, budget)
+	return context.WithTimeout(ctx, overpassBudget)
 }
 
-// providerNotices explains, in the search answer, which place provider
-// failed or was skipped. A failure is mentioned only when it cost the user
-// something: if the other provider answered, the results are there and the
-// search says nothing (the failed call is still recorded in api_call_logs).
-// explainMissingKey is set by one caller only, so a search mentions the
-// missing Geoapify key once.
+// providerNotices explains, in the search answer, that no place provider
+// answered. When one of them answered, the results are there and the search
+// says nothing (the failed call is still recorded in api_call_logs).
 //
 // kind is "hotels" or "activities"; category is the activity category, if any.
-func providerNotices(kind, category string, geoapifyConfigured, explainMissingKey bool, errOverpass, errGeoapify error) []messages.Message {
+func providerNotices(kind, category string, errOverpass, errNominatim error) []messages.Message {
+	if errOverpass == nil || errNominatim == nil {
+		return nil
+	}
 	what := kind
 	if category != "" {
 		what = category + " " + kind
 	}
-	overpassAnswered := errOverpass == nil
-	geoapifyAnswered := geoapifyConfigured && errGeoapify == nil
-
-	var notices []messages.Message
-	if !overpassAnswered && !geoapifyAnswered {
-		notices = append(notices, messages.New("places.overpass_failed",
-			fmt.Sprintf("Overpass could not return %s (%v).", what, errOverpass),
-			"kind", kind, "category", category, "error", errOverpass.Error()))
-	}
-	switch {
-	case !geoapifyConfigured && explainMissingKey:
-		notices = append(notices, messages.New("places.no_geoapify_key",
-			"GEOAPIFY_API_KEY is not set: hotels and activities come from Overpass only. Add the key to backend/.env to also query Geoapify Places."))
-	case !geoapifyConfigured:
-		// explained once by the hotels step
-	case errGeoapify != nil && !overpassAnswered:
-		notices = append(notices, messages.New("places.geoapify_failed",
-			fmt.Sprintf("Geoapify Places could not return %s (%v).", what, errGeoapify),
-			"kind", kind, "category", category, "error", errGeoapify.Error()))
-	}
-	return notices
+	return []messages.Message{messages.New("places.overpass_failed",
+		fmt.Sprintf("No map service could return %s (%v; %v).", what, errOverpass, errNominatim),
+		"kind", kind, "category", category, "error", errOverpass.Error())}
 }
 
 func normalizeKey(s string) string {

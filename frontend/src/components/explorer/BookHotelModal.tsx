@@ -15,10 +15,11 @@ import {
 import { EMPTY_FLIGHT, useApp } from "../../state/AppContext";
 import { msg, useI18n } from "../../i18n";
 import type { Msg } from "../../i18n";
-import { bookingRef, money, prettyDate } from "../../lib/format";
+import { money, prettyDate } from "../../lib/format";
 import { FlightFieldset } from "../FlightFieldset";
 import { Button, ErrorList, Field, inputClass, invalidClass, Modal, Notice, Stars } from "../ui";
 import { DateField } from "../DatePicker";
+import { DzdPrice } from "../DzdPrice";
 import type { PlanItem } from "./plan";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -32,7 +33,7 @@ interface BookHotelModalProps {
 }
 
 export function BookHotelModal({ hotel, checkIn: initialCheckIn, checkOut: initialCheckOut, plan, onClose }: BookHotelModalProps) {
-  const { bumpDataVersion, setTab } = useApp();
+  const { clientValidation, bumpDataVersion, setTab } = useApp();
   const { t, tp, tm } = useI18n();
 
   const [name, setName] = useState("");
@@ -50,6 +51,7 @@ export function BookHotelModal({ hotel, checkIn: initialCheckIn, checkOut: initi
 
   // Date rules run live, on every change (same rules and codes as the Go validator).
   const liveErrors = useMemo(() => {
+    if (!clientValidation) return {};
     const errors: Record<string, Msg> = {
       ...fieldErrors(staySchema(), { check_in_date: checkIn, check_out_date: checkOut }),
       ...fieldErrors(flightDatesSchema({ checkIn, checkOut }), flight),
@@ -61,11 +63,11 @@ export function BookHotelModal({ hotel, checkIn: initialCheckIn, checkOut: initi
       }
     });
     return errors;
-  }, [checkIn, checkOut, flight, plan]);
+  }, [clientValidation, checkIn, checkOut, flight, plan]);
 
   // Non-date fields are only flagged after a first attempt to submit.
   const formErrors = useMemo(() => {
-    if (!submitted) return {};
+    if (!clientValidation || !submitted) return {};
     const errors: Record<string, Msg> = {};
     if (name.trim() === "") errors.customer_name = msg("customer.name_required", "customer name is required");
     if (!EMAIL_PATTERN.test(email.trim())) {
@@ -76,7 +78,7 @@ export function BookHotelModal({ hotel, checkIn: initialCheckIn, checkOut: initi
       errors.guests = msg("guests.range", "guests must be between 1 and 20", { max: 20 });
     }
     return errors;
-  }, [submitted, name, email, guests]);
+  }, [clientValidation, submitted, name, email, guests]);
 
   const errors = { ...serverErrors, ...formErrors, ...liveErrors };
 
@@ -91,14 +93,16 @@ export function BookHotelModal({ hotel, checkIn: initialCheckIn, checkOut: initi
     setServerErrors({});
     setServerMessage(null);
 
-    const blocking =
-      Object.keys(liveErrors).length > 0 ||
-      name.trim() === "" ||
-      !EMAIL_PATTERN.test(email.trim()) ||
-      !Number.isInteger(guestCount) ||
-      guestCount < 1 ||
-      guestCount > 20;
-    if (blocking) return;
+    if (clientValidation) {
+      const blocking =
+        Object.keys(liveErrors).length > 0 ||
+        name.trim() === "" ||
+        !EMAIL_PATTERN.test(email.trim()) ||
+        !Number.isInteger(guestCount) ||
+        guestCount < 1 ||
+        guestCount > 20;
+      if (blocking) return;
+    }
 
     setSaving(true);
     try {
@@ -151,13 +155,7 @@ export function BookHotelModal({ hotel, checkIn: initialCheckIn, checkOut: initi
         <div className="flex items-start gap-3">
           <CircleCheck className="mt-0.5 size-6 shrink-0 text-ok" aria-hidden />
           <div className="text-sm">
-            <p className="font-medium text-ink">
-              {t("booking.reference")}
-              {t("common.colon")}
-              <span className="font-mono" dir="ltr">
-                {bookingRef(booked.id)}
-              </span>
-            </p>
+            <p className="font-medium text-ink">{t("booking.savedInSqlite", { id: booked.id })}</p>
             <p className="mt-1 text-muted">
               {t("booking.confirmedSummary", {
                 hotel: hotel.name,
@@ -167,7 +165,8 @@ export function BookHotelModal({ hotel, checkIn: initialCheckIn, checkOut: initi
                 activities: tp("unit.scheduledActivity", booked.activities.length),
               })}
             </p>
-            <p className="mt-2 text-xl font-bold text-ink">{money(booked.total_price)}</p>
+            <p className="mt-2 font-mono text-lg font-semibold text-accent">{money(booked.total_price)}</p>
+            <DzdPrice eur={booked.total_price} />
           </div>
         </div>
       </Modal>
@@ -204,13 +203,13 @@ export function BookHotelModal({ hotel, checkIn: initialCheckIn, checkOut: initi
       }
     >
       <form id="book-hotel-form" onSubmit={submit} noValidate className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-paper px-4 py-3 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-paper px-3 py-2 text-sm">
           <span className="flex items-center gap-2">
             <Stars count={hotel.stars} />
             <span className="text-muted">{hotel.address || hotel.destination?.name}</span>
           </span>
           <span>
-            <span className="font-bold text-ink">{money(hotel.price_per_night)}</span>{" "}
+            <span className="font-mono font-semibold text-accent">{money(hotel.price_per_night)}</span>{" "}
             <span className="text-muted">{t("booking.ratePerRoom")}</span>
           </span>
         </div>
@@ -287,7 +286,7 @@ export function BookHotelModal({ hotel, checkIn: initialCheckIn, checkOut: initi
           {plan.length === 0 ? (
             <p className="mt-1 text-[13px] text-muted">{t("booking.noPlanActivities")}</p>
           ) : (
-            <ul className="mt-1.5 divide-y divide-line rounded-xl border border-line">
+            <ul className="mt-1 divide-y divide-line rounded-md border border-line">
               {plan.map((item, index) => {
                 const problem =
                   errors[`activities[${index}].scheduled_date`] ??
@@ -329,7 +328,12 @@ export function BookHotelModal({ hotel, checkIn: initialCheckIn, checkOut: initi
                   rate: money(hotel.price_per_night),
                 })}
           </span>
-          {estimate !== null && <span className="text-2xl font-bold text-ink">{money(estimate)}</span>}
+          {estimate !== null && (
+            <span className="text-end">
+              <span className="font-mono text-xl font-semibold text-accent">{money(estimate)}</span>
+              <DzdPrice eur={estimate} />
+            </span>
+          )}
         </div>
       </form>
     </Modal>

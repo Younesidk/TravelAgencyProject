@@ -11,18 +11,15 @@ import (
 	"github.com/joho/godotenv"
 )
 
-// Config holds every setting the server needs. API keys are optional: an empty
-// key disables only the feature that depends on it.
+// Config holds every setting the server needs. No external API needs a key.
 type Config struct {
-	Port             string
-	DBPath           string
-	FrontendOrigin   string
-	CacheTTL         time.Duration
-	GeoapifyKey      string
-	TavilyKey        string
-	AviationStackKey string
-	AviationStackURL string
-	OverpassURLs     []string
+	Port           string
+	DBPath         string
+	FrontendOrigin string
+	CacheTTL       time.Duration
+	OverpassURLs   []string
+	// WatchInterval is how often the strategic watch runs (0 disables it).
+	WatchInterval time.Duration
 }
 
 var defaultOverpassURLs = []string{
@@ -40,21 +37,23 @@ func Load() Config {
 		ttlHours = 24
 	}
 
+	watchMinutes, err := strconv.Atoi(getenv("VEILLE_INTERVAL_MINUTES", "60"))
+	if err != nil || watchMinutes < 0 {
+		watchMinutes = 60
+	}
+
 	overpass := splitList(os.Getenv("OVERPASS_URLS"))
 	if len(overpass) == 0 {
 		overpass = defaultOverpassURLs
 	}
 
 	return Config{
-		Port:             getenv("PORT", "8080"),
-		DBPath:           getenv("DB_PATH", "data/travel.db"),
-		FrontendOrigin:   getenv("FRONTEND_ORIGIN", "http://localhost:5173"),
-		CacheTTL:         time.Duration(ttlHours) * time.Hour,
-		GeoapifyKey:      strings.TrimSpace(os.Getenv("GEOAPIFY_API_KEY")),
-		TavilyKey:        strings.TrimSpace(os.Getenv("TAVILY_API_KEY")),
-		AviationStackKey: strings.TrimSpace(os.Getenv("AVIATIONSTACK_API_KEY")),
-		AviationStackURL: getenv("AVIATIONSTACK_BASE_URL", "https://api.aviationstack.com/v1"),
-		OverpassURLs:     overpass,
+		Port:           getenv("PORT", "8080"),
+		DBPath:         getenv("DB_PATH", "data/travel.db"),
+		FrontendOrigin: getenv("FRONTEND_ORIGIN", "http://localhost:5173"),
+		CacheTTL:       time.Duration(ttlHours) * time.Hour,
+		OverpassURLs:   overpass,
+		WatchInterval:  time.Duration(watchMinutes) * time.Minute,
 	}
 }
 

@@ -38,8 +38,8 @@ const (
 )
 
 // NonOfficialDomains are sites that describe hotels without being the hotel:
-// booking platforms, aggregators, review sites, social networks. Tavily is
-// told to exclude them and the scraper refuses to fetch them.
+// booking platforms, aggregators, review sites, social networks. The scraper
+// refuses to fetch them.
 var NonOfficialDomains = []string{
 	"booking.com", "expedia.com", "hotels.com", "agoda.com", "trivago.com",
 	"kayak.com", "tripadvisor.com", "tripadvisor.fr", "airbnb.com", "trip.com",

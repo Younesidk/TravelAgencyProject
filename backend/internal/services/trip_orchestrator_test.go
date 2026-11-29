@@ -10,94 +10,66 @@ import (
 	"travelagency/internal/models"
 )
 
-func codes(t *testing.T, kind string, geoapifyConfigured, explainMissingKey bool, errOverpass, errGeoapify error) []string {
-	t.Helper()
-	var got []string
-	for _, notice := range providerNotices(kind, "", geoapifyConfigured, explainMissingKey, errOverpass, errGeoapify) {
-		got = append(got, notice.Code)
-	}
-	return got
-}
-
 // A provider that fails is only mentioned when the other one did not answer.
 func TestProviderNoticesAreSilentWhenTheOtherProviderAnswered(t *testing.T) {
 	failed := errors.New("timed out")
-
 	tests := []struct {
-		name               string
-		geoapifyConfigured bool
-		explainMissingKey  bool
-		errOverpass        error
-		errGeoapify        error
-		want               []string
+		name                      string
+		errOverpass, errNominatim error
+		want                      int
 	}{
-		{"both answered", true, true, nil, nil, nil},
-		{"overpass failed, geoapify answered", true, true, failed, nil, nil},
-		{"geoapify failed, overpass answered", true, true, nil, failed, nil},
-		{"both failed", true, true, failed, failed, []string{"places.overpass_failed", "places.geoapify_failed"}},
-		{"no geoapify key, overpass answered", false, true, nil, nil, []string{"places.no_geoapify_key"}},
-		{"no geoapify key, overpass failed", false, true, failed, nil, []string{"places.overpass_failed", "places.no_geoapify_key"}},
-		{"no geoapify key, explained elsewhere", false, false, failed, nil, []string{"places.overpass_failed"}},
+		{"both answered", nil, nil, 0},
+		{"overpass failed, nominatim answered", failed, nil, 0},
+		{"nominatim failed, overpass answered", nil, failed, 0},
+		{"both failed", failed, failed, 1},
 	}
-
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := codes(t, "hotels", tc.geoapifyConfigured, tc.explainMissingKey, tc.errOverpass, tc.errGeoapify)
-			if len(got) != len(tc.want) {
-				t.Fatalf("got notices %v, want %v", got, tc.want)
+			got := providerNotices("hotels", "", tc.errOverpass, tc.errNominatim)
+			if len(got) != tc.want {
+				t.Fatalf("got %d notices, want %d", len(got), tc.want)
 			}
-			for i := range got {
-				if got[i] != tc.want[i] {
-					t.Fatalf("got notices %v, want %v", got, tc.want)
-				}
+			if tc.want == 1 && got[0].Code != "places.overpass_failed" {
+				t.Fatalf("got code %q", got[0].Code)
 			}
 		})
 	}
 }
 
-// One Overpass lookup has a deadline: short when Geoapify Places can answer
-// in its place, longer when Overpass is the only provider.
+// One Overpass lookup has a deadline, and ends with the search that started it.
 func TestOverpassContextHasADeadline(t *testing.T) {
-	tests := []struct {
-		name   string
-		apiKey string
-		budget time.Duration
-	}{
-		{"with Geoapify as backup", "test-key", overpassBudgetWithBackup},
-		{"Overpass alone", "", overpassBudgetAlone},
+	o := &TripOrchestrator{}
+	ctx, cancel := o.overpassContext(context.Background())
+	defer cancel()
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		t.Fatal("the Overpass context has no deadline")
+	}
+	if remaining := time.Until(deadline); remaining > overpassBudget || remaining < overpassBudget-time.Second {
+		t.Fatalf("deadline in %v, want about %v", remaining, overpassBudget)
 	}
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			o := &TripOrchestrator{geoapify: clients.NewGeoapifyClient(tc.apiKey, clients.NopRecorder{})}
-
-			ctx, cancel := o.overpassContext(context.Background())
-			defer cancel()
-
-			deadline, ok := ctx.Deadline()
-			if !ok {
-				t.Fatal("the Overpass context has no deadline")
-			}
-			remaining := time.Until(deadline)
-			if remaining > tc.budget || remaining < tc.budget-time.Second {
-				t.Fatalf("deadline in %v, want about %v", remaining, tc.budget)
-			}
-		})
+	parent, stop := context.WithCancel(context.Background())
+	child, cancelChild := o.overpassContext(parent)
+	defer cancelChild()
+	stop()
+	select {
+	case <-child.Done():
+	case <-time.After(time.Second):
+		t.Fatal("the Overpass context outlived its parent")
 	}
+}
 
-	t.Run("ends with the search that started it", func(t *testing.T) {
-		o := &TripOrchestrator{geoapify: clients.NewGeoapifyClient("test-key", clients.NopRecorder{})}
-		parent, stop := context.WithCancel(context.Background())
-		ctx, cancel := o.overpassContext(parent)
-		defer cancel()
-
-		stop()
-		select {
-		case <-ctx.Done():
-		case <-time.After(time.Second):
-			t.Fatal("the Overpass context outlived its parent")
-		}
-	})
+// The travel estimate grows with the distance and depends on the mode.
+func TestEstimateTravel(t *testing.T) {
+	walkD, walkT := clients.EstimateTravel(36.75, 3.05, 36.76, 3.06, "walk")
+	driveD, driveT := clients.EstimateTravel(36.75, 3.05, 36.76, 3.06, "drive")
+	if walkD != driveD || walkD < 1000 || walkD > 2500 {
+		t.Fatalf("distance %v m", walkD)
+	}
+	if !(driveT < walkT) || walkT < 600 {
+		t.Fatalf("walk %v s, drive %v s", walkT, driveT)
+	}
 }
 
 // The same hotel stored once per provider is shown once, as its more complete row.

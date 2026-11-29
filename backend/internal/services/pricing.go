@@ -2,7 +2,7 @@ package services
 
 import "math"
 
-// OpenStreetMap, Geoapify and hotel websites do not publish room prices, and
+// OpenStreetMap and hotel websites do not publish room prices, and
 // this project does not invent data. A price is therefore an agency decision:
 // when a hotel is first referenced it receives the agency's base rate for its
 // star category (the grid below), and the agency can change it at any time in

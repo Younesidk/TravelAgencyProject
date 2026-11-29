@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { Link2, PlaneLanding, PlaneTakeoff, Search, X } from "lucide-react";
+import { Link2, Plane, PlaneLanding, PlaneTakeoff, Radar, Search, X } from "lucide-react";
 import type {
   Booking,
   FlightEndpoint,
@@ -16,21 +16,17 @@ import { EMPTY_FLIGHT, hasFlight, useApp } from "../state/AppContext";
 import { msg, useI18n } from "../i18n";
 import type { Key, Msg } from "../i18n";
 import { translateFieldName } from "../i18n/core";
-import { bookingRef, clock, number, prettyDate } from "../lib/format";
+import { clock, number, prettyDate } from "../lib/format";
 import {
   Badge,
   Button,
   Card,
+  EmptyState,
   Field,
   inputClass,
   invalidClass,
-  Note,
   Notice,
   SectionHeader,
-  tdClass,
-  theadClass,
-  thClass,
-  thEndClass,
 } from "../components/ui";
 import { DateField } from "../components/DatePicker";
 import type { Tone } from "../components/ui";
@@ -82,7 +78,7 @@ function StatusBadge({ status }: { status: string }) {
   return <Badge tone={statusTone(status)}>{key ? t(key) : status || t("flights.status.unknown")}</Badge>;
 }
 
-/** Flight numbers, airport codes and clock times: always left-to-right, even in Arabic. */
+/** Flight numbers, IATA codes and clock times: always left-to-right, even in Arabic. */
 function Code({ children, className = "" }: { children: ReactNode; className?: string }) {
   return (
     <span className={`font-mono ${className}`} dir="ltr">
@@ -136,11 +132,11 @@ function LiveStatus() {
   return (
     <Card>
       <SectionHeader
-        eyebrow={t("flights.liveEyebrow")}
         title={t("flights.liveTitle")}
+        icon={<Radar className="size-5 text-brand" aria-hidden />}
         description={t("flights.liveDescription")}
         actions={
-          <div role="tablist" aria-label={t("flights.lookupType")} className="flex rounded-xl border border-line-strong p-0.5">
+          <div role="tablist" aria-label={t("flights.lookupType")} className="flex rounded-md border border-line-strong p-0.5">
             {modes.map((item) => (
               <button
                 key={item.value}
@@ -153,7 +149,7 @@ function LiveStatus() {
                   setErrors({});
                   setMessage(null);
                 }}
-                className={`rounded-lg px-3.5 py-1.5 text-[13px] font-semibold ${
+                className={`rounded px-3 py-1 text-[13px] font-medium ${
                   mode === item.value ? "bg-brand text-white" : "text-muted hover:text-ink"
                 }`}
               >
@@ -164,7 +160,7 @@ function LiveStatus() {
         }
       />
 
-      <form onSubmit={submit} noValidate className="flex flex-wrap items-start gap-4 px-5 pb-5">
+      <form onSubmit={submit} noValidate className="flex flex-wrap items-start gap-3 px-4 py-4">
         {mode === "flight" ? (
           <Field
             label={t("flights.flightNumber")}
@@ -227,7 +223,7 @@ function LiveStatus() {
             </Field>
           </>
         )}
-        <div className="pt-[1.6rem]">
+        <div className="pt-6">
           <Button type="submit" variant="primary" loading={loading} icon={<Search className="size-4" aria-hidden />}>
             {t("flights.checkStatus")}
           </Button>
@@ -235,15 +231,23 @@ function LiveStatus() {
       </form>
 
       {message && (
-        <div className="px-5 pb-5">
+        <div className="px-4 pb-4">
           <Notice tone="danger">{tm(message)}</Notice>
         </div>
       )}
 
       {result && (
-        <div className="space-y-3 border-t border-line px-5 py-5">
+        <div className="space-y-3 border-t border-line px-4 py-4">
+          <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted">
+            {t("flights.answeredBy")}
+            <Badge tone={result.provider === "aviationstack" ? "brand" : "accent"}>
+              {result.provider === "aviationstack" ? "AviationStack" : "OpenSky Network"}
+            </Badge>
+          </div>
           {result.notices.map((notice, index) => (
-            <Note key={`${notice.code}-${index}`}>{tm(notice)}</Note>
+            <Notice key={`${notice.code}-${index}`} tone="warn">
+              {tm(notice)}
+            </Notice>
           ))}
           {result.flights.length > 0 && (
             <ul className="space-y-3">
@@ -274,7 +278,7 @@ function FlightStatusCard({ flight, onSelect }: { flight: FlightInfo; onSelect: 
   const { t } = useI18n();
   const hasSchedule = flight.departure.iata !== "" || flight.arrival.iata !== "";
   return (
-    <li className="rounded-xl border border-line bg-paper/50 p-4">
+    <li className="rounded-md border border-line bg-paper/50 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <Code className="text-lg font-semibold">{flight.flight_number || flight.callsign}</Code>
@@ -305,10 +309,18 @@ function FlightStatusCard({ flight, onSelect }: { flight: FlightInfo; onSelect: 
       )}
 
       {flight.live && (
-        <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 border-t border-line pt-3 text-[13px]">
+        <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 border-t border-line pt-2 text-[13px] sm:grid-cols-4">
+          <div>
+            <dt className="text-xs text-muted">{t("flights.position")}</dt>
+            <dd>
+              <Code>
+                {flight.live.lat.toFixed(3)}, {flight.live.lon.toFixed(3)}
+              </Code>
+            </dd>
+          </div>
           <div>
             <dt className="text-xs text-muted">{t("flights.altitude")}</dt>
-            <dd className="font-semibold">
+            <dd className="font-mono">
               {flight.live.on_ground
                 ? t("flights.status.onGround")
                 : t("flights.metres", { value: number(flight.live.altitude_m) })}
@@ -316,7 +328,11 @@ function FlightStatusCard({ flight, onSelect }: { flight: FlightInfo; onSelect: 
           </div>
           <div>
             <dt className="text-xs text-muted">{t("flights.groundSpeed")}</dt>
-            <dd className="font-semibold">{t("flights.kmh", { value: number(flight.live.speed_kmh) })}</dd>
+            <dd className="font-mono">{t("flights.kmh", { value: number(flight.live.speed_kmh) })}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted">{t("flights.heading")}</dt>
+            <dd className="font-mono">{number(flight.live.heading)}°</dd>
           </div>
         </dl>
       )}
@@ -369,7 +385,7 @@ function EndpointBlock({ title, icon, endpoint }: { title: string; icon: ReactNo
         {endpoint.delay_min !== null && endpoint.delay_min > 0 && (
           <>
             <dt className="text-muted">{t("flights.delay")}</dt>
-            <dd className="font-semibold text-danger">{t("flights.minutes", { value: number(endpoint.delay_min) })}</dd>
+            <dd className="font-mono text-danger">{t("flights.minutes", { value: number(endpoint.delay_min) })}</dd>
           </>
         )}
       </dl>
@@ -382,7 +398,7 @@ function EndpointBlock({ title, icon, endpoint }: { title: string; icon: ReactNo
 // ---------------------------------------------------------------------------
 
 function FlightSearch() {
-  const { selectedFlight, setSelectedFlight } = useApp();
+  const { clientValidation, selectedFlight, setSelectedFlight } = useApp();
   const { t, tm } = useI18n();
   const [origin, setOrigin] = useState("");
   const [destination, setDestination] = useState("");
@@ -397,18 +413,20 @@ function FlightSearch() {
   // Rule 7 of the date validator, checked live.
   const dateErrors = useMemo(
     () =>
-      fieldErrors(flightDatesSchema({ departureRequired: true }), {
-        flight_departure_date: departureDate,
-        flight_return_date: returnDate,
-      }),
-    [departureDate, returnDate],
+      clientValidation
+        ? fieldErrors(flightDatesSchema({ departureRequired: true }), {
+            flight_departure_date: departureDate,
+            flight_return_date: returnDate,
+          })
+        : {},
+    [clientValidation, departureDate, returnDate],
   );
 
   const codeErrors: Record<string, Msg> = {};
-  if (submitted) {
-    if (!/^[A-Z]{3}$/.test(origin)) codeErrors.origin = msg("airport.invalid", "not an airport code", { value: origin });
+  if (clientValidation && submitted) {
+    if (!/^[A-Z]{3}$/.test(origin)) codeErrors.origin = msg("airport.invalid", "not an IATA code", { value: origin });
     if (!/^[A-Z]{3}$/.test(destination)) {
-      codeErrors.destination = msg("airport.invalid", "not an airport code", { value: destination });
+      codeErrors.destination = msg("airport.invalid", "not an IATA code", { value: destination });
     } else if (origin === destination) {
       codeErrors.destination = msg("airport.same", "origin and destination must be different airports");
     }
@@ -420,8 +438,10 @@ function FlightSearch() {
     setSubmitted(true);
     setServerErrors({});
     setMessage(null);
-    const codesValid = /^[A-Z]{3}$/.test(origin) && /^[A-Z]{3}$/.test(destination) && origin !== destination;
-    if (!codesValid || Object.keys(dateErrors).length > 0) return;
+    if (clientValidation) {
+      const codesValid = /^[A-Z]{3}$/.test(origin) && /^[A-Z]{3}$/.test(destination) && origin !== destination;
+      if (!codesValid || Object.keys(dateErrors).length > 0) return;
+    }
     setLoading(true);
     setResult(null);
     try {
@@ -471,12 +491,12 @@ function FlightSearch() {
   return (
     <Card>
       <SectionHeader
-        eyebrow={t("flights.searchEyebrow")}
         title={t("flights.searchTitle")}
+        icon={<Plane className="size-5 text-brand rtl:-scale-x-100" aria-hidden />}
         description={t("flights.searchDescription")}
       />
 
-      <form onSubmit={submit} noValidate className="grid gap-4 px-5 pb-5 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1fr_auto]">
+      <form onSubmit={submit} noValidate className="grid gap-3 px-4 py-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1fr_auto]">
         <Field label={t("field.flight_origin")} error={errors.origin}>
           {codeInput(origin, setOrigin, "ALG")}
         </Field>
@@ -498,7 +518,7 @@ function FlightSearch() {
           clearable
           {...flightRanges(departureDate).return}
         />
-        <div className="pt-[1.6rem]">
+        <div className="pt-6">
           <Button type="submit" variant="primary" loading={loading} icon={<Search className="size-4" aria-hidden />}>
             {t("common.search")}
           </Button>
@@ -506,7 +526,7 @@ function FlightSearch() {
       </form>
 
       {message && (
-        <div className="px-5 pb-5">
+        <div className="px-4 pb-4">
           <Notice tone="danger">
             {tm(message)}
             <span className="mt-1 block text-muted">{t("flights.typeByHand")}</span>
@@ -515,9 +535,11 @@ function FlightSearch() {
       )}
 
       {result && (
-        <div className="space-y-4 border-t border-line px-5 py-5">
+        <div className="space-y-4 border-t border-line px-4 py-4">
           {result.notices.map((notice, index) => (
-            <Note key={`${notice.code}-${index}`}>{tm(notice)}</Note>
+            <Notice key={`${notice.code}-${index}`} tone="warn">
+              {tm(notice)}
+            </Notice>
           ))}
           <OfferList
             title={t("flights.outbound")}
@@ -558,29 +580,29 @@ function OfferList({ title, offers, selected, onSelect, disabled = false }: Offe
       {offers.length === 0 ? (
         <p className="mt-1 text-[13px] text-muted">{t("flights.noOffers")}</p>
       ) : (
-        <div className="mt-2 overflow-x-auto rounded-xl border border-line">
+        <div className="mt-1 overflow-x-auto">
           <table className="w-full text-start text-sm">
-            <thead className={theadClass}>
+            <thead className="border-b border-line text-xs text-muted">
               <tr>
-                <th scope="col" className={thClass}>
+                <th scope="col" className="py-1.5 pe-3 text-start font-medium">
                   {t("flights.col.flight")}
                 </th>
-                <th scope="col" className={thClass}>
+                <th scope="col" className="py-1.5 pe-3 text-start font-medium">
                   {t("flights.col.airline")}
                 </th>
-                <th scope="col" className={thClass}>
+                <th scope="col" className="py-1.5 pe-3 text-start font-medium">
                   {t("flights.col.route")}
                 </th>
-                <th scope="col" className={thClass}>
+                <th scope="col" className="py-1.5 pe-3 text-start font-medium">
                   {t("flights.col.departs")}
                 </th>
-                <th scope="col" className={thClass}>
+                <th scope="col" className="py-1.5 pe-3 text-start font-medium">
                   {t("flights.col.arrives")}
                 </th>
-                <th scope="col" className={thClass}>
+                <th scope="col" className="py-1.5 pe-3 text-start font-medium">
                   {t("flights.col.status")}
                 </th>
-                <th scope="col" className={thEndClass}>
+                <th scope="col" className="py-1.5 text-end font-medium">
                   <span className="sr-only">{t("flights.select")}</span>
                 </th>
               </tr>
@@ -590,21 +612,21 @@ function OfferList({ title, offers, selected, onSelect, disabled = false }: Offe
                 const isSelected = offer.flight_number === selected;
                 return (
                   <tr key={offer.flight_number} className={isSelected ? "bg-brand-soft/60" : ""}>
-                    <td className={tdClass}>
+                    <td className="py-1.5 pe-3">
                       <Code className="font-semibold">{offer.flight_number}</Code>
                     </td>
-                    <td className={tdClass}>{offer.airline}</td>
-                    <td className={tdClass}>{t("flights.route", { from: offer.origin, to: offer.destination })}</td>
-                    <td className={tdClass}>
+                    <td className="py-1.5 pe-3">{offer.airline}</td>
+                    <td className="py-1.5 pe-3">{t("flights.route", { from: offer.origin, to: offer.destination })}</td>
+                    <td className="py-1.5 pe-3">
                       <Code>{offer.departure_time || "–"}</Code>
                     </td>
-                    <td className={tdClass}>
+                    <td className="py-1.5 pe-3">
                       <Code>{offer.arrival_time || "–"}</Code>
                     </td>
-                    <td className={tdClass}>
+                    <td className="py-1.5 pe-3">
                       <StatusBadge status={offer.status} />
                     </td>
-                    <td className={`${tdClass} text-end`}>
+                    <td className="py-1.5 text-end">
                       <Button
                         size="sm"
                         variant={isSelected ? "primary" : "secondary"}
@@ -664,8 +686,9 @@ function SelectedFlightBar({ active }: { active: boolean }) {
     setAttachedTo(null);
   }, [selectedFlight]);
 
-  // Nothing to show until a flight is selected in one of the lists below.
-  if (!selected) return null;
+  if (!selected) {
+    return <EmptyState title={t("flights.noneSelectedTitle")}>{t("flights.noneSelectedText")}</EmptyState>;
+  }
 
   const attach = async () => {
     if (bookingId === "") return;
@@ -688,9 +711,9 @@ function SelectedFlightBar({ active }: { active: boolean }) {
 
   return (
     <Card className="border-brand/40">
-      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
         <div className="text-sm">
-          <p className="eyebrow">{t("flights.selectedFlight")}</p>
+          <p className="text-xs font-medium text-muted">{t("flights.selectedFlight")}</p>
           <p className="flex flex-wrap items-center gap-x-2">
             <Code className="text-lg font-semibold">{selectedFlight.flight_number}</Code>
             {selectedFlight.flight_origin && (
@@ -725,7 +748,7 @@ function SelectedFlightBar({ active }: { active: boolean }) {
                 <option value="">{bookings.length === 0 ? t("flights.noConfirmedBooking") : t("flights.chooseBooking")}</option>
                 {bookings.map((booking) => (
                   <option key={booking.id} value={booking.id}>
-                    {bookingRef(booking.id)} · {booking.hotel?.name} ({prettyDate(booking.check_in_date, true)})
+                    #{booking.id} {booking.hotel?.name} ({prettyDate(booking.check_in_date, true)})
                   </option>
                 ))}
               </select>
@@ -745,7 +768,7 @@ function SelectedFlightBar({ active }: { active: boolean }) {
       </div>
 
       {(Object.keys(errors).length > 0 || message || attachedTo !== null) && (
-        <div className="space-y-2 border-t border-line px-5 py-4">
+        <div className="space-y-2 border-t border-line px-4 py-3">
           {Object.entries(errors).map(([field, text]) => (
             <Notice key={field} tone="danger">
               <span className="font-medium">{translateFieldName(field)}</span>
@@ -756,7 +779,7 @@ function SelectedFlightBar({ active }: { active: boolean }) {
           {message && <Notice tone="danger">{tm(message)}</Notice>}
           {attachedTo !== null && (
             <Notice tone="ok">
-              {t("flights.savedOnBooking", { ref: bookingRef(attachedTo) })}{" "}
+              {t("flights.savedOnBooking", { id: attachedTo })}{" "}
               <button type="button" className="text-brand underline underline-offset-2" onClick={() => setTab("bookings")}>
                 {t("booking.openMyBookings")}
               </button>

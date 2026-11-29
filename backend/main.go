@@ -35,16 +35,29 @@ func main() {
 	// Every client reports its calls to the logger, which fills api_call_logs.
 	apiLog := services.NewAPILogger(db)
 
-	geoapify := clients.NewGeoapifyClient(cfg.GeoapifyKey, apiLog)
+	nominatim := clients.NewNominatimClient(apiLog)
 	overpass := clients.NewOverpassClient(cfg.OverpassURLs, apiLog)
-	tavily := clients.NewTavilyClient(cfg.TavilyKey, apiLog)
 	scraper := clients.NewScraperClient(apiLog)
 	weather := clients.NewWeatherClient(apiLog)
 	timeAPI := clients.NewTimeClient(apiLog)
-	flights := clients.NewFlightClient(cfg.AviationStackKey, cfg.AviationStackURL, apiLog)
+	flights := clients.NewFlightClient(apiLog)
+	// Public sources with no key, used by the strategic watch (and news for events).
+	news := clients.NewNewsClient(apiLog)
+	mastodon := clients.NewMastodonClient(apiLog)
+	exchange := clients.NewExchangeClient(apiLog)
+	pages := clients.NewPageWatchClient(apiLog)
 
 	orchestrator := services.NewTripOrchestrator(db, apiLog, cfg.CacheTTL,
-		geoapify, overpass, tavily, scraper, weather, timeAPI)
+		nominatim, overpass, scraper, weather, timeAPI, news)
+
+	veille, err := services.NewVeilleService(db, pages, news, mastodon, exchange)
+	if err != nil {
+		log.Fatalf("strategic watch: %v", err)
+	}
+	// The watch runs in the background every VEILLE_INTERVAL_MINUTES until shutdown.
+	watchCtx, stopWatch := context.WithCancel(context.Background())
+	defer stopWatch()
+	veille.StartSchedule(watchCtx, cfg.WatchInterval)
 
 	if os.Getenv("GIN_MODE") == "" {
 		gin.SetMode(gin.ReleaseMode)
@@ -56,6 +69,7 @@ func main() {
 		Hotels:       services.NewHotelService(db),
 		Bookings:     services.NewBookingService(db),
 		Flights:      flights,
+		Veille:       veille,
 	})
 
 	logStartup(cfg)
@@ -78,6 +92,7 @@ func main() {
 	<-stop
 
 	log.Println("shutting down...")
+	stopWatch()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := server.Shutdown(ctx); err != nil {
@@ -89,16 +104,13 @@ func main() {
 }
 
 func logStartup(cfg config.Config) {
-	keyState := func(key string) string {
-		if key == "" {
-			return "missing (feature degraded, see .env.example)"
-		}
-		return "configured"
-	}
 	log.Printf("Travel Agency API listening on http://localhost:%s", cfg.Port)
-	log.Printf("  SQLite database       : %s (WAL)", cfg.DBPath)
-	log.Printf("  GEOAPIFY_API_KEY      : %s", keyState(cfg.GeoapifyKey))
-	log.Printf("  TAVILY_API_KEY        : %s", keyState(cfg.TavilyKey))
-	log.Printf("  AVIATIONSTACK_API_KEY : %s", keyState(cfg.AviationStackKey))
-	log.Printf("  No key needed         : Overpass, Open-Meteo, TimeAPI.io, OpenSky")
+	log.Printf("  SQLite database : %s (WAL)", cfg.DBPath)
+	log.Printf("  Public APIs     : Overpass, Nominatim, Open-Meteo, TimeAPI.io, OpenSky,")
+	log.Printf("                    Google News, Mastodon, Bank of Algeria, watched pages (no key needed)")
+	if cfg.WatchInterval > 0 {
+		log.Printf("  Strategic watch : every %s", cfg.WatchInterval)
+	} else {
+		log.Printf("  Strategic watch : on demand only")
+	}
 }

@@ -19,6 +19,7 @@ type Dependencies struct {
 	Hotels       *services.HotelService
 	Bookings     *services.BookingService
 	Flights      *clients.FlightClient
+	Veille       *services.VeilleService
 }
 
 // NewRouter declares every route of the REST API.
@@ -33,6 +34,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	bookings := &BookingHandler{bookings: deps.Bookings}
 	flights := &FlightHandler{flights: deps.Flights}
 	logs := &LogHandler{db: deps.DB, cfg: deps.Config}
+	veille := &VeilleHandler{veille: deps.Veille}
 
 	api := router.Group("/api")
 	{
@@ -64,7 +66,12 @@ func NewRouter(deps Dependencies) *gin.Engine {
 
 		// Flights
 		api.GET("/flights/status", flights.Status)
-		api.GET("/flights/search", flights.Search)
+
+		// Strategic watch (Veille tab) and the EUR/DZD rate
+		api.GET("/veille", veille.Report)
+		api.POST("/veille/refresh", veille.Refresh)
+		api.GET("/veille/export.csv", veille.Export)
+		api.GET("/rates/eur-dzd", veille.Rate)
 
 		// API Inspector
 		api.GET("/logs", logs.List)

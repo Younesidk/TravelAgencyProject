@@ -86,17 +86,3 @@ export function temperature(value: number | null): string {
 export function clock(timestamp: string): string {
   return timestamp.length >= 16 && timestamp[10] === "T" ? timestamp.slice(11, 16) : timestamp;
 }
-
-/** 12 -> "TA-0012": the reference a customer is given for a booking. */
-export function bookingRef(id: number): string {
-  return `TA-${String(id).padStart(4, "0")}`;
-}
-
-/** 850 -> "850 ms", 16582 -> "16.6 s" (units written by Intl in each language). */
-export function elapsed(milliseconds: number): string {
-  const format = (value: number, unit: "millisecond" | "second", digits: number) =>
-    new Intl.NumberFormat(getLocale(), { style: "unit", unit, unitDisplay: "short", maximumFractionDigits: digits }).format(
-      value,
-    );
-  return milliseconds < 1000 ? format(milliseconds, "millisecond", 0) : format(milliseconds / 1000, "second", 1);
-}

@@ -16,10 +16,12 @@ import type {
   FlightStatusResult,
   Hotel,
   HotelInput,
+  ExchangeRate,
   RouteMode,
   RouteResult,
   SearchParams,
   TripResult,
+  VeilleReport,
 } from "../types";
 import { msg } from "../i18n/core";
 import type { Msg } from "../i18n/core";
@@ -179,6 +181,16 @@ export const api = {
         `/flights/search${query({ origin, destination, departure_date: departureDate, return_date: returnDate })}`,
       ),
   },
+
+  // --- Strategic watch (Veille tab) and the EUR/DZD rate --------------------
+  veille: {
+    report: () => request<VeilleReport>("/veille"),
+    /** Runs the watch now (10 to 30 s), then answers with the new report. */
+    refresh: () => request<VeilleReport>("/veille/refresh", { method: "POST" }),
+    /** Address of the CSV export, used as a download link. */
+    exportUrl: `${BASE_URL}/veille/export.csv`,
+  },
+  rate: () => request<{ rate: ExchangeRate | null }>("/rates/eur-dzd"),
 
   // --- API Inspector -------------------------------------------------------
   logs: {
