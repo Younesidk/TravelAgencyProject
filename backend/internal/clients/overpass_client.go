@@ -10,7 +10,10 @@ package clients
 //   - sets a server-side limit in the query itself ([timeout:25]);
 //   - sets a client-side limit per attempt (30 s);
 //   - tries the next endpoint of the list when one times out or answers
-//     429 / 5xx, and reports every failure if all of them fail.
+//     429 / 5xx, and reports every failure if all of them fail;
+//   - stops as soon as the caller's context ends. The trip orchestrator gives
+//     a whole lookup a time budget (see overpassContext in
+//     services/trip_orchestrator.go), so a search never waits on every mirror.
 
 import (
 	"context"

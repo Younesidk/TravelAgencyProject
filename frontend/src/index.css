@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /* Design tokens: warm paper, ink text, one teal for actions, one terracotta
-   for prices and warnings. Codes (IATA, ids, keys) are set in monospace. */
+   for prices and small labels. Codes (flight numbers, airports) are set in monospace. */
 @theme {
   --font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
@@ -53,6 +53,21 @@
 
   table {
     font-variant-numeric: tabular-nums;
+  }
+}
+
+/* The small label above a section title. In the components layer, so a
+   utility class (a colour on a dark background) can still override it. */
+@layer components {
+  .eyebrow {
+    @apply mb-1.5 text-xs font-bold text-accent uppercase;
+    letter-spacing: 0.12em;
+  }
+
+  /* Arabic letters are joined: spacing them apart would break the words. */
+  :lang(ar) .eyebrow {
+    letter-spacing: 0;
+    font-size: 0.8125rem;
   }
 }
 

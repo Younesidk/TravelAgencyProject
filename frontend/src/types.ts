@@ -136,7 +136,6 @@ export interface SearchParams {
   radius: number;
   category: ActivityCategory;
   min_stars: number;
-  refresh: boolean;
 }
 
 export type RouteMode = "drive" | "transit" | "walk" | "bicycle";

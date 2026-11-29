@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bike, Bus, Car, Footprints, Route, Trash2 } from "lucide-react";
+import { Bike, Bus, Car, Footprints, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { HotelView, RouteMode, RouteResult } from "../../types";
 import { api, errorMessage } from "../../services/api";
@@ -7,7 +7,7 @@ import { useI18n } from "../../i18n";
 import type { Key, Msg } from "../../i18n";
 import { distance, duration, prettyDate } from "../../lib/format";
 import { activityScheduleSchema, fieldErrors } from "../../validation/dateSchemas";
-import { Badge, Button, Card, EmptyState, Field, inputClass, Notice, SectionHeader } from "../ui";
+import { Button, Card, Field, inputClass, Note, Notice, SectionHeader, tdClass, theadClass, thClass, thEndClass } from "../ui";
 import type { PlanItem } from "./plan";
 
 const MODES: { value: RouteMode; label: Key; icon: ReactNode }[] = [
@@ -27,7 +27,7 @@ interface TripPlannerProps {
 
 /**
  * The activities placed on the trip, and the route calculator: distance and
- * travel time from a hotel to each planned activity (Geoapify Routing).
+ * travel time from a hotel to each planned activity.
  */
 export function TripPlanner({ plan, hotels, checkIn, checkOut, onRemove }: TripPlannerProps) {
   const { t, tm } = useI18n();
@@ -68,19 +68,18 @@ export function TripPlanner({ plan, hotels, checkIn, checkOut, onRemove }: TripP
 
   return (
     <Card>
-      <SectionHeader
-        title={t("plan.title")}
-        icon={<Route className="size-5 text-brand" aria-hidden />}
-        description={t("plan.description")}
-      />
+      <SectionHeader eyebrow={t("plan.eyebrow")} title={t("plan.title")} description={t("plan.description")} />
 
       {plan.length === 0 ? (
-        <div className="p-4">
-          <EmptyState title={t("plan.emptyTitle")}>{t("plan.emptyText")}</EmptyState>
+        <div className="px-5 pb-5">
+          <p className="rounded-xl bg-paper px-4 py-6 text-center text-sm text-muted">
+            <span className="block font-semibold text-ink">{t("plan.emptyTitle")}</span>
+            {t("plan.emptyText")}
+          </p>
         </div>
       ) : (
         <>
-          <ul className="divide-y divide-line">
+          <ul className="divide-y divide-line border-t border-line">
             {plan.map((item) => {
               // The stay may have changed since the item was added: re-check it.
               const errors = fieldErrors(activityScheduleSchema(checkIn, checkOut), {
@@ -89,7 +88,7 @@ export function TripPlanner({ plan, hotels, checkIn, checkOut, onRemove }: TripP
               });
               const problem = errors.scheduled_date ?? errors.scheduled_time;
               return (
-                <li key={item.key} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+                <li key={item.key} className="flex flex-wrap items-center justify-between gap-2 px-5 py-3">
                   <div className="min-w-0">
                     <p className="font-medium text-ink">{item.activity.name}</p>
                     <p className="text-[13px] text-muted">
@@ -112,7 +111,7 @@ export function TripPlanner({ plan, hotels, checkIn, checkOut, onRemove }: TripP
             })}
           </ul>
 
-          <div className="space-y-3 border-t border-line px-4 py-4">
+          <div className="space-y-4 border-t border-line px-5 py-5">
             <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto_auto] md:items-end">
               <Field label={t("routes.fromHotel")}>
                 {({ id }) => (
@@ -133,7 +132,7 @@ export function TripPlanner({ plan, hotels, checkIn, checkOut, onRemove }: TripP
               </Field>
 
               <fieldset>
-                <legend className="mb-1 text-[13px] font-medium text-ink">{t("routes.travelMode")}</legend>
+                <legend className="mb-1.5 text-[13px] font-semibold text-ink">{t("routes.travelMode")}</legend>
                 <div className="flex gap-1">
                   {MODES.map((item) => (
                     <button
@@ -141,7 +140,7 @@ export function TripPlanner({ plan, hotels, checkIn, checkOut, onRemove }: TripP
                       type="button"
                       aria-pressed={mode === item.value}
                       onClick={() => setMode(item.value)}
-                      className={`flex h-10 items-center gap-1.5 rounded-md border px-2.5 text-[13px] font-medium transition-colors ${
+                      className={`flex h-11 items-center gap-1.5 rounded-lg border px-3 text-[13px] font-semibold transition-colors ${
                         mode === item.value
                           ? "border-brand bg-brand-soft text-brand-dark"
                           : "border-line-strong bg-white text-muted hover:text-ink"
@@ -166,48 +165,45 @@ export function TripPlanner({ plan, hotels, checkIn, checkOut, onRemove }: TripP
 
             {routableIds.length === 0 && <p className="text-[13px] text-muted">{t("routes.onlyEvents")}</p>}
             {error && <Notice tone="danger">{tm(error)}</Notice>}
-            {result?.notice && <Notice tone="warn">{tm(result.notice)}</Notice>}
+            {result?.notice && <Note>{tm(result.notice)}</Note>}
 
             {result && (
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto rounded-xl border border-line">
                 <table className="w-full text-start text-sm">
                   <caption className="sr-only">{t("routes.caption", { hotel: result.hotel.name })}</caption>
-                  <thead className="text-xs text-muted">
-                    <tr className="border-b border-line">
-                      <th scope="col" className="py-1.5 pe-3 text-start font-medium">
+                  <thead className={theadClass}>
+                    <tr>
+                      <th scope="col" className={thClass}>
                         {t("routes.to")}
                       </th>
-                      <th scope="col" className="py-1.5 pe-3 text-end font-medium">
+                      <th scope="col" className={thEndClass}>
                         {t("routes.distance")}
                       </th>
-                      <th scope="col" className="py-1.5 pe-3 text-end font-medium">
+                      <th scope="col" className={thEndClass}>
                         {t("routes.travelTime")}
-                      </th>
-                      <th scope="col" className="py-1.5 text-start font-medium">
-                        {t("routes.computedBy")}
                       </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
                     {result.legs.map((leg) => (
                       <tr key={leg.activity_id}>
-                        <td className="py-1.5 pe-3">{leg.activity_name}</td>
+                        <td className={tdClass}>{leg.activity_name}</td>
                         {leg.error ? (
-                          <td colSpan={3} className="py-1.5 text-danger">
+                          <td colSpan={2} className={`${tdClass} text-muted`}>
                             {tm(leg.error)}
                           </td>
                         ) : (
                           <>
-                            <td className="py-1.5 pe-3 text-end font-mono">{distance(leg.distance_m) ?? "–"}</td>
-                            <td className="py-1.5 pe-3 text-end font-mono">{duration(leg.duration_s) ?? "–"}</td>
-                            <td className="py-1.5">
-                              {leg.source === "geoapify" ? (
-                                <Badge tone="accent">
-                                  {leg.approximated ? t("routes.geoapifyApprox") : t("routes.geoapify")}
-                                </Badge>
-                              ) : (
-                                <Badge tone="warn">{t("routes.straightLine")}</Badge>
+                            <td className={`${tdClass} text-end`}>
+                              {distance(leg.distance_m) ?? "–"}
+                              {/* Without a road route the distance is measured in a straight line. */}
+                              {leg.source !== "geoapify" && (
+                                <span className="block text-xs text-muted">{t("routes.straightLine")}</span>
                               )}
+                            </td>
+                            <td className={`${tdClass} text-end`}>
+                              {duration(leg.duration_s) ?? "–"}
+                              {leg.approximated && <span className="block text-xs text-muted">{t("routes.approximate")}</span>}
                             </td>
                           </>
                         )}

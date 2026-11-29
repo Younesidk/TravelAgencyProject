@@ -15,7 +15,7 @@ type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 
 const BUTTON_STYLES: Record<ButtonVariant, string> = {
   primary: "bg-brand text-white border-brand hover:bg-brand-dark",
-  secondary: "bg-card text-ink border-line-strong hover:border-brand hover:text-brand",
+  secondary: "bg-white text-brand-dark border-brand/40 hover:bg-brand-soft",
   ghost: "bg-transparent text-muted border-transparent hover:text-ink hover:bg-line/40",
   danger: "bg-card text-danger border-danger/40 hover:bg-danger-soft",
 };
@@ -38,12 +38,12 @@ export function Button({
   type = "button",
   ...rest
 }: ButtonProps) {
-  const sizing = size === "sm" ? "h-8 px-2.5 text-[13px] gap-1.5" : "h-10 px-4 text-sm gap-2";
+  const sizing = size === "sm" ? "h-9 px-3 text-[13px] gap-1.5" : "h-11 px-5 text-sm gap-2";
   return (
     <button
       type={type}
       disabled={disabled || loading}
-      className={`inline-flex shrink-0 items-center justify-center rounded-md border font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-55 ${sizing} ${BUTTON_STYLES[variant]} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center rounded-lg border font-semibold whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-55 ${sizing} ${BUTTON_STYLES[variant]} ${className}`}
       {...rest}
     >
       {loading ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : icon}
@@ -114,7 +114,7 @@ export function Badge({ tone = "neutral", children, title }: { tone?: Tone; chil
   return (
     <span
       title={title}
-      className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-xs font-medium whitespace-nowrap ${TONE_STYLES[tone]}`}
+      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap ${TONE_STYLES[tone]}`}
     >
       {children}
     </span>
@@ -126,7 +126,7 @@ export function Badge({ tone = "neutral", children, title }: { tone?: Tone; chil
 // ---------------------------------------------------------------------------
 
 export const inputClass =
-  "h-10 w-full rounded-md border border-line-strong bg-white px-3 text-sm text-ink placeholder:text-muted/70 " +
+  "h-11 w-full rounded-lg border border-line-strong bg-white px-3 text-sm text-ink placeholder:text-muted/70 " +
   "focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 disabled:bg-paper disabled:text-muted";
 
 export const invalidClass = "border-danger focus:border-danger focus:ring-danger/20";
@@ -148,7 +148,7 @@ export function Field({ label, error, hint, className = "", children }: FieldPro
   const messageId = `${id}-message`;
   return (
     <div className={className}>
-      <label htmlFor={id} className="mb-1 block text-[13px] font-medium text-ink">
+      <label htmlFor={id} className="mb-1.5 block text-[13px] font-semibold text-ink">
         {label}
       </label>
       {children({ id, describedBy: error || hint ? messageId : undefined, invalid: Boolean(error) })}
@@ -184,7 +184,7 @@ export function Notice({ tone = "warn", children, className = "" }: { tone?: Ton
   return (
     <div
       role={tone === "danger" ? "alert" : "status"}
-      className={`flex items-start gap-2 rounded-md border px-3 py-2 text-sm ${TONE_STYLES[tone]} ${className}`}
+      className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-sm ${TONE_STYLES[tone]} ${className}`}
     >
       <Icon className="mt-0.5 size-4 shrink-0" aria-hidden />
       <div className="min-w-0 text-ink">{children}</div>
@@ -219,11 +219,35 @@ export function Spinner({ label }: { label: string }) {
   );
 }
 
-export function EmptyState({ title, children }: { title: string; children?: ReactNode }) {
+/** A quiet caveat under a section ("Prices are set by the agency"). */
+export function Note({ children, className = "" }: { children: ReactNode; className?: string }) {
+  return <p className={`text-[13px] leading-relaxed text-muted ${className}`}>{children}</p>;
+}
+
+/** What to show when a list is empty: a title, one sentence, and at most one next step. */
+export function EmptyState({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="rounded-md border border-dashed border-line-strong px-4 py-8 text-center">
-      <p className="font-medium text-ink">{title}</p>
-      {children && <div className="mx-auto mt-1 max-w-xl text-sm text-muted">{children}</div>}
+    <div className="rounded-2xl border border-line bg-card px-6 py-10 text-center">
+      <p className="font-display text-xl font-semibold text-ink">{title}</p>
+      {children && <div className="mx-auto mt-2 max-w-xl text-sm leading-relaxed text-muted">{children}</div>}
+      {action && <div className="mt-5 flex justify-center">{action}</div>}
+    </div>
+  );
+}
+
+/** Placeholder cards shown while a list loads. */
+export function SkeletonCards({ count = 3 }: { count?: number }) {
+  return (
+    <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3" aria-hidden>
+      {Array.from({ length: count }, (_, index) => (
+        <div key={index} className="animate-pulse rounded-2xl border border-line bg-card p-5">
+          <div className="h-3 w-24 rounded bg-line" />
+          <div className="mt-3 h-5 w-3/4 rounded bg-line" />
+          <div className="mt-4 h-3 w-full rounded bg-line/70" />
+          <div className="mt-2 h-3 w-2/3 rounded bg-line/70" />
+          <div className="mt-6 h-9 w-28 rounded-lg bg-line" />
+        </div>
+      ))}
     </div>
   );
 }
@@ -245,30 +269,56 @@ export function Stars({ count }: { count: number }) {
 // ---------------------------------------------------------------------------
 
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <section className={`rounded-lg border border-line bg-card ${className}`}>{children}</section>;
+  return (
+    <section
+      className={`overflow-hidden rounded-2xl border border-line bg-card shadow-[0_1px_2px_rgba(28,36,33,0.04)] ${className}`}
+    >
+      {children}
+    </section>
+  );
 }
 
 interface SectionHeaderProps {
   title: string;
+  /** Small label above the title. */
+  eyebrow?: string;
   description?: ReactNode;
   actions?: ReactNode;
-  icon?: ReactNode;
 }
 
-export function SectionHeader({ title, description, actions, icon }: SectionHeaderProps) {
+/** The heading of a card: label, title, one sentence, and its actions. */
+export function SectionHeader({ title, eyebrow, description, actions }: SectionHeaderProps) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3">
+    <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3 px-5 pt-5 pb-4">
       <div className="min-w-0">
-        <h2 className="flex items-center gap-2 text-lg font-semibold text-ink">
-          {icon}
-          {title}
-        </h2>
-        {description && <div className="mt-0.5 text-[13px] text-muted">{description}</div>}
+        {eyebrow && <p className="eyebrow">{eyebrow}</p>}
+        <h2 className="text-2xl font-semibold text-ink">{title}</h2>
+        {description && <div className="mt-1 max-w-2xl text-sm leading-relaxed text-muted">{description}</div>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
   );
 }
+
+/** The heading of a page section that sits on the page itself, above a grid of cards. */
+export function PageHeading({ title, eyebrow, description, actions }: SectionHeaderProps) {
+  return (
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+      <div className="min-w-0">
+        {eyebrow && <p className="eyebrow">{eyebrow}</p>}
+        <h2 className="text-3xl font-semibold text-ink sm:text-4xl">{title}</h2>
+        {description && <div className="mt-1.5 max-w-2xl leading-relaxed text-muted">{description}</div>}
+      </div>
+      {actions && <div className="flex flex-wrap items-center gap-2 text-sm text-muted">{actions}</div>}
+    </div>
+  );
+}
+
+/** Table header row and cells, shared by every table. Logical padding keeps them right in Arabic. */
+export const theadClass = "bg-brand text-xs text-white";
+export const thClass = "px-3 py-2.5 text-start font-semibold first:ps-5 last:pe-5";
+export const thEndClass = "px-3 py-2.5 text-end font-semibold first:ps-5 last:pe-5";
+export const tdClass = "px-3 py-3 first:ps-5 last:pe-5";
 
 interface ModalProps {
   title: string;
@@ -310,23 +360,23 @@ export function Modal({ title, onClose, children, footer, wide = false }: ModalP
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={`my-auto w-full rounded-lg border border-line bg-card shadow-xl outline-none ${wide ? "max-w-3xl" : "max-w-xl"}`}
+        className={`my-auto w-full rounded-2xl border border-line bg-card shadow-xl outline-none ${wide ? "max-w-3xl" : "max-w-xl"}`}
       >
-        <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
-          <h2 id={titleId} className="text-lg font-semibold">
+        <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-4">
+          <h2 id={titleId} className="text-xl font-semibold">
             {title}
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label={t("common.close")}
-            className="rounded p-1 text-muted hover:bg-line/40 hover:text-ink"
+            className="rounded-full p-1.5 text-muted hover:bg-line/40 hover:text-ink"
           >
             <X className="size-5" aria-hidden />
           </button>
         </div>
-        <div className="space-y-4 px-4 py-4">{children}</div>
-        {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line px-4 py-3">{footer}</div>}
+        <div className="space-y-4 px-5 py-5">{children}</div>
+        {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-4">{footer}</div>}
       </div>
     </div>
   );

@@ -110,6 +110,13 @@ const (
 	enrichmentTTL = 7 * 24 * time.Hour
 	// Two places with the same name closer than this are the same place.
 	duplicateDistanceM = 150
+
+	// Overpass runs on shared public servers that are often slow or busy. One
+	// lookup (every mirror included) gets a time budget, so a search never
+	// waits on it for long. When Geoapify Places can answer in its place the
+	// budget is short; when Overpass is the only provider it gets more time.
+	overpassBudgetWithBackup = 5 * time.Second
+	overpassBudgetAlone      = 25 * time.Second
 )
 
 // Values of the served_from field.
@@ -372,7 +379,9 @@ func (o *TripOrchestrator) hotelsFor(ctx context.Context, dest *models.Destinati
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		fromOverpass, errOverpass = o.overpass.FetchHotels(ctx, dest.Lat, dest.Lon, radiusM, minStars)
+		overpassCtx, cancel := o.overpassContext(ctx)
+		defer cancel()
+		fromOverpass, errOverpass = o.overpass.FetchHotels(overpassCtx, dest.Lat, dest.Lon, radiusM, minStars)
 	}()
 	if o.geoapify.Configured() {
 		wg.Add(1)
@@ -446,6 +455,7 @@ func (o *TripOrchestrator) loadHotels(dest *models.Destination, radiusM, minStar
 	if err := q.Find(&hotels).Error; err != nil {
 		return []HotelView{}
 	}
+	hotels = uniqueHotels(hotels)
 
 	views := make([]HotelView, 0, len(hotels))
 	for _, h := range hotels {
@@ -487,7 +497,9 @@ func (o *TripOrchestrator) activitiesFor(ctx context.Context, dest *models.Desti
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		fromOverpass, errOverpass = o.overpass.FetchActivities(ctx, dest.Lat, dest.Lon, radiusM, category)
+		overpassCtx, cancel := o.overpassContext(ctx)
+		defer cancel()
+		fromOverpass, errOverpass = o.overpass.FetchActivities(overpassCtx, dest.Lat, dest.Lon, radiusM, category)
 	}()
 	if o.geoapify.Configured() {
 		wg.Add(1)
@@ -551,6 +563,7 @@ func (o *TripOrchestrator) loadActivities(dest *models.Destination, radiusM int,
 	if err := o.db.Where("destination_id = ? AND category = ?", dest.ID, category).Find(&activities).Error; err != nil {
 		return []ActivityView{}
 	}
+	activities = uniqueActivities(activities)
 	views := make([]ActivityView, 0, len(activities))
 	for _, a := range activities {
 		distance := distanceFrom(dest, a.Lat, a.Lon)
@@ -904,9 +917,107 @@ func mergePOIs(fromOverpass, fromGeoapify []clients.POI) []clients.POI {
 	return merged
 }
 
+// samePlace reports whether two stored rows describe one real place: the
+// same name, at almost the same position. Rows without coordinates (some
+// hotels typed by the agency) are never merged.
+func samePlace(nameA string, latA, lonA float64, nameB string, latB, lonB float64) bool {
+	if (latA == 0 && lonA == 0) || (latB == 0 && lonB == 0) {
+		return false
+	}
+	return normalizeKey(nameA) == normalizeKey(nameB) &&
+		clients.HaversineMeters(latA, lonA, latB, lonB) < duplicateDistanceM
+}
+
+// uniqueHotels keeps one row per hotel. mergePOIs removes duplicates inside
+// one search, but a hotel can still be stored twice when Overpass answered in
+// one search and Geoapify in another: each row has its own
+// (source_api, external_id). Of two rows for the same place, the more
+// complete one is shown.
+func uniqueHotels(rows []models.Hotel) []models.Hotel {
+	completeness := func(h models.Hotel) int {
+		score := 0
+		if h.EnrichedAt != nil {
+			score += 4
+		}
+		if h.Address != "" {
+			score += 2
+		}
+		if h.Stars > 0 {
+			score++
+		}
+		if h.Website != "" || h.Phone != "" {
+			score++
+		}
+		return score
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return completeness(rows[i]) > completeness(rows[j]) })
+
+	kept := make([]models.Hotel, 0, len(rows))
+	for _, row := range rows {
+		duplicate := false
+		for _, k := range kept {
+			if samePlace(row.Name, row.Lat, row.Lon, k.Name, k.Lat, k.Lon) {
+				duplicate = true
+				break
+			}
+		}
+		if !duplicate {
+			kept = append(kept, row)
+		}
+	}
+	return kept
+}
+
+// uniqueActivities does for activities what uniqueHotels does for hotels.
+func uniqueActivities(rows []models.Activity) []models.Activity {
+	completeness := func(a models.Activity) int {
+		score := 0
+		if a.OpeningHours != "" {
+			score += 2
+		}
+		if a.Address != "" {
+			score++
+		}
+		if a.Website != "" {
+			score++
+		}
+		return score
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return completeness(rows[i]) > completeness(rows[j]) })
+
+	kept := make([]models.Activity, 0, len(rows))
+	for _, row := range rows {
+		duplicate := false
+		for _, k := range kept {
+			if samePlace(row.Name, row.Lat, row.Lon, k.Name, k.Lat, k.Lon) {
+				duplicate = true
+				break
+			}
+		}
+		if !duplicate {
+			kept = append(kept, row)
+		}
+	}
+	return kept
+}
+
+// overpassContext returns the context of one Overpass lookup. Its deadline
+// covers every mirror the client may try; cancelling it also stops the HTTP
+// request in flight, so the goroutine that made the call always returns.
+func (o *TripOrchestrator) overpassContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	budget := overpassBudgetAlone
+	if o.geoapify.Configured() {
+		budget = overpassBudgetWithBackup
+	}
+	return context.WithTimeout(ctx, budget)
+}
+
 // providerNotices explains, in the search answer, which place provider
-// failed or was skipped. explainMissingKey is set by one caller only, so a
-// search mentions the missing Geoapify key once.
+// failed or was skipped. A failure is mentioned only when it cost the user
+// something: if the other provider answered, the results are there and the
+// search says nothing (the failed call is still recorded in api_call_logs).
+// explainMissingKey is set by one caller only, so a search mentions the
+// missing Geoapify key once.
 //
 // kind is "hotels" or "activities"; category is the activity category, if any.
 func providerNotices(kind, category string, geoapifyConfigured, explainMissingKey bool, errOverpass, errGeoapify error) []messages.Message {
@@ -914,8 +1025,11 @@ func providerNotices(kind, category string, geoapifyConfigured, explainMissingKe
 	if category != "" {
 		what = category + " " + kind
 	}
+	overpassAnswered := errOverpass == nil
+	geoapifyAnswered := geoapifyConfigured && errGeoapify == nil
+
 	var notices []messages.Message
-	if errOverpass != nil {
+	if !overpassAnswered && !geoapifyAnswered {
 		notices = append(notices, messages.New("places.overpass_failed",
 			fmt.Sprintf("Overpass could not return %s (%v).", what, errOverpass),
 			"kind", kind, "category", category, "error", errOverpass.Error()))
@@ -926,7 +1040,7 @@ func providerNotices(kind, category string, geoapifyConfigured, explainMissingKe
 			"GEOAPIFY_API_KEY is not set: hotels and activities come from Overpass only. Add the key to backend/.env to also query Geoapify Places."))
 	case !geoapifyConfigured:
 		// explained once by the hotels step
-	case errGeoapify != nil:
+	case errGeoapify != nil && !overpassAnswered:
 		notices = append(notices, messages.New("places.geoapify_failed",
 			fmt.Sprintf("Geoapify Places could not return %s (%v).", what, errGeoapify),
 			"kind", kind, "category", category, "error", errGeoapify.Error()))

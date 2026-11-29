@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
-import { Ban, CalendarPlus, Luggage, Pencil, Plane, RefreshCw, Trash2 } from "lucide-react";
+import { Ban, CalendarPlus, Pencil, Plane, Trash2 } from "lucide-react";
 import type { Activity, Booking, FlightFields } from "../types";
 import { api, errorFields, errorMessage } from "../services/api";
 import {
@@ -16,7 +16,7 @@ import {
 import { useApp } from "../state/AppContext";
 import { msg, useI18n } from "../i18n";
 import type { Msg } from "../i18n";
-import { money, number, prettyDate } from "../lib/format";
+import { bookingRef, money, number, prettyDate } from "../lib/format";
 import { FlightFieldset } from "../components/FlightFieldset";
 import { categoryKey, TimeField } from "../components/explorer/ActivityList";
 import {
@@ -30,14 +30,15 @@ import {
   inputClass,
   invalidClass,
   Modal,
+  Note,
   Notice,
-  SectionHeader,
+  PageHeading,
   Spinner,
 } from "../components/ui";
 import { DateField } from "../components/DatePicker";
 
 export default function MyBookings({ active }: { active: boolean }) {
-  const { dataVersion, bumpDataVersion } = useApp();
+  const { dataVersion, bumpDataVersion, setTab } = useApp();
   const { t, tm } = useI18n();
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(false);
@@ -56,7 +57,7 @@ export default function MyBookings({ active }: { active: boolean }) {
     }
   }, []);
 
-  // Reload when the tab is opened and whenever another tab changed the data.
+  // Reload when the page is opened and whenever another page changed the data.
   useEffect(() => {
     if (active) void load();
   }, [active, dataVersion, load]);
@@ -65,47 +66,38 @@ export default function MyBookings({ active }: { active: boolean }) {
     setBookings((items) => items.map((item) => (item.id === updated.id ? updated : item)));
 
   return (
-    <div className="space-y-5">
-      <Card>
-        <SectionHeader
-          title={t("bookings.title")}
-          icon={<Luggage className="size-5 text-brand" aria-hidden />}
-          description={t("bookings.description")}
-          actions={
-            <Button size="sm" onClick={load} loading={loading} icon={<RefreshCw className="size-4" aria-hidden />}>
-              {t("common.reload")}
+    <div>
+      <PageHeading eyebrow={t("bookings.eyebrow")} title={t("bookings.title")} description={t("bookings.description")} />
+
+      {error && <Notice tone="danger">{tm(error)}</Notice>}
+      {loading && bookings.length === 0 && <Spinner label={t("bookings.loading")} />}
+      {!loading && !error && bookings.length === 0 && (
+        <EmptyState
+          title={t("bookings.emptyTitle")}
+          action={
+            <Button variant="primary" onClick={() => setTab("explorer")}>
+              {t("tab.explorer")}
             </Button>
           }
-        />
-        {error && (
-          <div className="p-4">
-            <Notice tone="danger">{tm(error)}</Notice>
-          </div>
-        )}
-        {loading && bookings.length === 0 && (
-          <div className="p-4">
-            <Spinner label={t("bookings.loading")} />
-          </div>
-        )}
-        {!loading && !error && bookings.length === 0 && (
-          <div className="p-4">
-            <EmptyState title={t("bookings.emptyTitle")}>{t("bookings.emptyText")}</EmptyState>
-          </div>
-        )}
-      </Card>
+        >
+          {t("bookings.emptyText")}
+        </EmptyState>
+      )}
 
-      {bookings.map((booking) => (
-        <BookingCard
-          key={booking.id}
-          booking={booking}
-          onEdit={() => setEditing(booking)}
-          onChanged={replace}
-          onDeleted={() => {
-            setBookings((items) => items.filter((item) => item.id !== booking.id));
-            bumpDataVersion();
-          }}
-        />
-      ))}
+      <div className="space-y-5">
+        {bookings.map((booking) => (
+          <BookingCard
+            key={booking.id}
+            booking={booking}
+            onEdit={() => setEditing(booking)}
+            onChanged={replace}
+            onDeleted={() => {
+              setBookings((items) => items.filter((item) => item.id !== booking.id));
+              bumpDataVersion();
+            }}
+          />
+        ))}
+      </div>
 
       {editing && (
         <EditBookingModal
@@ -155,19 +147,27 @@ function BookingCard({ booking, onEdit, onChanged, onDeleted }: BookingCardProps
 
   return (
     <Card className={cancelled ? "opacity-80" : ""}>
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-5 py-4">
         <div className="min-w-0">
-          <h3 className="flex flex-wrap items-center gap-2 text-base font-semibold">
-            <span className="font-mono text-muted">#{booking.id}</span>
-            {booking.hotel?.name ?? t("bookings.hotelNumber", { id: booking.hotel_id })}
+          <p className="eyebrow">
+            {booking.destination
+              ? `${booking.destination.name}${t("common.separator")}${booking.destination.country}`
+              : t("bookings.title")}
+          </p>
+          <h3 className="flex flex-wrap items-center gap-2.5 font-display text-xl font-semibold text-ink">
+            {booking.hotel?.name ?? t("bookings.hotelRemoved")}
             <Badge tone={cancelled ? "danger" : "ok"}>
               {cancelled ? t("bookings.status.cancelled") : t("bookings.status.confirmed")}
             </Badge>
           </h3>
-          <p className="text-[13px] text-muted">
-            {booking.destination
-              ? `${booking.destination.name}${t("common.separator")}${booking.destination.country} · `
-              : ""}
+          <p className="mt-1 text-[13px] text-muted">
+            {t("bookings.ref")}{" "}
+            <span className="font-mono text-ink" dir="ltr">
+              {bookingRef(booking.id)}
+            </span>
+            <span className="mx-1.5" aria-hidden>
+              ·
+            </span>
             {booking.customer_name} (<span dir="ltr">{booking.customer_email}</span>)
           </p>
         </div>
@@ -208,7 +208,7 @@ function BookingCard({ booking, onEdit, onChanged, onDeleted }: BookingCardProps
         </div>
       </div>
 
-      <dl className="grid gap-x-6 gap-y-2 px-4 py-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
+      <dl className="grid gap-x-6 gap-y-3 px-5 py-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
         <div>
           <dt className="text-xs text-muted">{t("field.check_in_date")}</dt>
           <dd>{prettyDate(booking.check_in_date)}</dd>
@@ -225,7 +225,7 @@ function BookingCard({ booking, onEdit, onChanged, onDeleted }: BookingCardProps
         </div>
         <div>
           <dt className="text-xs text-muted">{t("bookings.total")}</dt>
-          <dd className="font-mono font-semibold text-accent">{money(booking.total_price)}</dd>
+          <dd className="text-base font-bold text-ink">{money(booking.total_price)}</dd>
         </div>
         {booking.flight_number && (
           <div className="sm:col-span-2 lg:col-span-4">
@@ -256,13 +256,13 @@ function BookingCard({ booking, onEdit, onChanged, onDeleted }: BookingCardProps
       </dl>
 
       {error && (
-        <div className="px-4 pb-3">
+        <div className="px-5 pb-4">
           <Notice tone="danger">{tm(error)}</Notice>
         </div>
       )}
 
-      <div className="border-t border-line px-4 py-3">
-        <p className="text-[13px] font-medium text-ink">
+      <div className="border-t border-line px-5 py-4">
+        <p className="text-[13px] font-semibold text-ink">
           {t("bookings.scheduled", { count: number(booking.activities.length) })}
         </p>
         {booking.activities.length === 0 ? (
@@ -282,7 +282,7 @@ function BookingCard({ booking, onEdit, onChanged, onDeleted }: BookingCardProps
                     )}
                   </span>{" "}
                   <span className="font-medium">
-                    {item.activity?.name ?? t("bookings.activityNumber", { id: item.activity_id })}
+                    {item.activity?.name ?? t("bookings.activityRemoved")}
                   </span>
                   {item.notes && <span className="text-muted"> · {item.notes}</span>}
                 </span>
@@ -331,7 +331,6 @@ interface AddActivityFormProps {
 }
 
 function AddActivityForm({ booking, onCancel, onAdded }: AddActivityFormProps) {
-  const { clientValidation } = useApp();
   const { t, tm } = useI18n();
   const [options, setOptions] = useState<Activity[] | null>(null);
   const [activityId, setActivityId] = useState("");
@@ -342,7 +341,7 @@ function AddActivityForm({ booking, onCancel, onAdded }: AddActivityFormProps) {
   const [serverErrors, setServerErrors] = useState<Record<string, Msg>>({});
   const [message, setMessage] = useState<Msg | null>(null);
 
-  // The choices are the activities stored in SQLite for this destination.
+  // The choices are the activities already listed for this destination.
   useEffect(() => {
     let ignore = false;
     api
@@ -363,13 +362,11 @@ function AddActivityForm({ booking, onCancel, onAdded }: AddActivityFormProps) {
 
   const liveErrors = useMemo(
     () =>
-      clientValidation
-        ? fieldErrors(activityScheduleSchema(booking.check_in_date, booking.check_out_date), {
-            scheduled_date: date,
-            scheduled_time: time,
-          })
-        : {},
-    [clientValidation, booking.check_in_date, booking.check_out_date, date, time],
+      fieldErrors(activityScheduleSchema(booking.check_in_date, booking.check_out_date), {
+        scheduled_date: date,
+        scheduled_time: time,
+      }),
+    [booking.check_in_date, booking.check_out_date, date, time],
   );
   const errors = { ...serverErrors, ...liveErrors };
 
@@ -381,7 +378,7 @@ function AddActivityForm({ booking, onCancel, onAdded }: AddActivityFormProps) {
       setServerErrors({ activity_id: msg("activity.required", "choose an activity") });
       return;
     }
-    if (clientValidation && Object.keys(liveErrors).length > 0) return;
+    if (Object.keys(liveErrors).length > 0) return;
 
     setSaving(true);
     try {
@@ -411,9 +408,9 @@ function AddActivityForm({ booking, onCancel, onAdded }: AddActivityFormProps) {
   }
 
   return (
-    <form onSubmit={submit} noValidate className="mt-3 space-y-3 rounded-md border border-line bg-paper/70 p-3">
+    <form onSubmit={submit} noValidate className="mt-3 space-y-3 rounded-xl border border-line bg-paper/70 p-4">
       {options.length === 0 ? (
-        <Notice tone="warn">{t("bookings.noStoredActivities")}</Notice>
+        <Note>{t("bookings.noStoredActivities")}</Note>
       ) : (
         <>
           <div className="grid gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
@@ -490,7 +487,6 @@ interface EditBookingModalProps {
 }
 
 function EditBookingModal({ booking, onClose, onSaved }: EditBookingModalProps) {
-  const { clientValidation } = useApp();
   const { t, tp, tm } = useI18n();
   const [name, setName] = useState(booking.customer_name);
   const [email, setEmail] = useState(booking.customer_email);
@@ -512,7 +508,6 @@ function EditBookingModal({ booking, onClose, onSaved }: EditBookingModalProps) 
   // Same rules as the backend's Update: the stay, the flight, and every
   // attached activity against the NEW date range.
   const liveErrors = useMemo(() => {
-    if (!clientValidation) return {};
     const errors: Record<string, Msg> = {
       ...fieldErrors(staySchema(), { check_in_date: checkIn, check_out_date: checkOut }),
       ...fieldErrors(flightDatesSchema({ checkIn, checkOut }), flight),
@@ -527,7 +522,7 @@ function EditBookingModal({ booking, onClose, onSaved }: EditBookingModalProps) 
       );
       if (outside.length > 0) {
         const list = outside
-          .map((item) => `${item.activity?.name ?? `#${item.activity_id}`} (${prettyDate(item.scheduled_date)})`)
+          .map((item) => `${item.activity?.name ?? t("bookings.activityRemoved")} (${prettyDate(item.scheduled_date)})`)
           .join("; ");
         errors.activities = msg(
           "activities.outside_new_dates",
@@ -537,7 +532,7 @@ function EditBookingModal({ booking, onClose, onSaved }: EditBookingModalProps) 
       }
     }
     return errors;
-  }, [clientValidation, checkIn, checkOut, flight, booking.activities]);
+  }, [checkIn, checkOut, flight, booking.activities, t]);
 
   const errors = { ...serverErrors, ...liveErrors };
 
@@ -545,7 +540,7 @@ function EditBookingModal({ booking, onClose, onSaved }: EditBookingModalProps) 
     event.preventDefault();
     setServerErrors({});
     setMessage(null);
-    if (clientValidation && Object.keys(liveErrors).length > 0) return;
+    if (Object.keys(liveErrors).length > 0) return;
 
     setSaving(true);
     try {
@@ -585,7 +580,7 @@ function EditBookingModal({ booking, onClose, onSaved }: EditBookingModalProps) 
   return (
     <Modal
       wide
-      title={t("bookings.editTitle", { id: booking.id })}
+      title={t("bookings.editTitle", { ref: bookingRef(booking.id) })}
       onClose={onClose}
       footer={
         <>

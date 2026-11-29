@@ -124,8 +124,8 @@ export function translatePlural(key: PluralKey, count: number, params?: Record<s
 
 /**
  * Translates a message coming from the backend or from the Zod schemas.
- * Parameter values that are themselves words of the API ("hotels",
- * "museum", "departure"...) are translated through the "value.*" keys.
+ * Parameter values that are themselves words of the backend ("hotels",
+ * "departure", "email"...) are translated through the "value.*" keys.
  * Unknown codes fall back to the English text, so nothing is ever blank.
  */
 export function translateMessage(message: Msg | string): string {
@@ -133,13 +133,24 @@ export function translateMessage(message: Msg | string): string {
   const template = lookup(`msg.${message.code}`);
   if (template === undefined) return message.text;
   const params: Record<string, string> = {};
-  for (const [name, value] of Object.entries(message.params ?? {})) {
-    params[name] = ISO_DATE.test(value) ? localDate(value) : (lookup(`value.${value}`) ?? value);
-  }
+  for (const [name, value] of Object.entries(message.params ?? {})) params[name] = translateParam(value);
   return interpolate(template, params);
 }
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
+
+/** A parameter of a message: a date, a word of the backend, or a list of such words. */
+function translateParam(value: string): string {
+  if (ISO_DATE.test(value)) return localDate(value);
+  if (ISO_DATE_TIME.test(value)) return localDate(value.slice(0, 10));
+  const words = value.split(", ");
+  // "email, phone" -> "e-mail, phone" / "e-mail, téléphone": only when every item is a known word.
+  if (words.every((word) => lookup(`value.${word}`) !== undefined)) {
+    return words.map((word) => lookup(`value.${word}`)).join(lookup("common.separator") ?? ", ");
+  }
+  return value;
+}
 
 /**
  * Dates inside messages are written the local way ("20 novembre 2026",

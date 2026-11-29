@@ -70,7 +70,7 @@ reports it to the `Recorder`, which `services/api_logger.go` turns into `api_cal
 | Query | `[out:json][timeout:25]; nwr<selector>["name"](around:RADIUS,LAT,LON); out center tags N;` |
 | Selectors | hotels `["tourism"="hotel"]` plus `["stars"~"^[N-9]"]` when `minStars > 0`; `attraction` = `tourism=attraction`, `museum` = `tourism=museum`, `restaurant` = `amenity=restaurant`, `park` = `leisure=park` |
 | Parsing | `elements[]`: `type` + `id` (the external id, for example `node/251127867`), `lat`/`lon` or `center`, tags `name`, `stars`, `website`, `phone`, `email`, `opening_hours`, `addr:*` into `POI` |
-| Timeouts | Server side `[timeout:25]`, client side 30 s per attempt. On timeout, 429 or 5xx the next endpoint of `OVERPASS_URLS` is tried. An HTTP 200 carrying a `runtime error` remark counts as a failure |
+| Timeouts | Server side `[timeout:25]`, client side 30 s per attempt. On timeout, 429 or 5xx the next endpoint of `OVERPASS_URLS` is tried. A search gives one whole lookup (all mirrors) a budget with `context.WithTimeout`: 5 s when Geoapify Places is configured and can answer instead, 25 s when Overpass is the only provider. If the other provider answered, the failure is not shown in the search (it is still in `api_call_logs`). An HTTP 200 carrying a `runtime error` remark counts as a failure |
 | Triggered | Trip search, on a cache miss for hotels or for the chosen activity category |
 | Output goes to | `hotels` and `activities` (upsert, `source_api = overpass`). Hotel names then feed Tavily; websites feed the scraper; coordinates feed Routing |
 
@@ -81,7 +81,7 @@ reports it to the `Recorder`, which `services/api_logger.go` turns into `api_cal
 | Request | `POST https://api.tavily.com/search`, header `Authorization: Bearer <key>` |
 | Inputs | JSON `query`, `search_depth=basic`, `max_results`, `exclude_domains` (booking platforms and social networks, for the website search) |
 | Parsing | `results[]`: `title`, `url`, `content`, `score`. `FindHotelWebsite` returns the root URL of the first result that is not a booking platform |
-| Triggered | `FindHotelWebsite`: "Enrich info" button, only when the hotel has no website yet. `SearchEvents`: trip search, on a cache miss for (destination, month) |
+| Triggered | `FindHotelWebsite`: "Get contact details" button, only when the hotel has no website yet. `SearchEvents`: trip search, on a cache miss for (destination, month) |
 | Inputs come from | `hotels.name` and `destinations.name/country`, rows produced by Overpass, Geoapify or a manual entry |
 | Output goes to | `hotels.website`, which is the input of the scraper; `activities` rows with `category = event`, `source_api = tavily`, `event_date = YYYY-MM` |
 
@@ -93,7 +93,7 @@ reports it to the `Recorder`, which `services/api_logger.go` turns into `api_cal
 | Inputs | A website URL from OpenStreetMap tags, Tavily, or typed by the agency |
 | Parsing (goquery) | e-mail: `a[href^="mailto:"]`, else a pattern in the text. Phone: `a[href^="tel:"]`, else an international number in the text. Description: `meta[name=description]` or `og:description`. Image: `og:image` resolved to an absolute URL |
 | Safety | http/https only, 2 MiB read at most, booking platforms and social networks refused (including through redirects), private and loopback addresses refused, every failure returned as an error |
-| Triggered | "Enrich info" button, unless the hotel was enriched in the last 7 days |
+| Triggered | "Get contact details" button, unless the hotel was enriched in the last 7 days |
 | Output goes to | `hotels.email`, `phone` (only if empty), `description`, `image_url`, `enriched_at` |
 
 ### 7 and 8. Open-Meteo Forecast and Archive: `weather_client.go`, `TripWeather(ctx, lat, lon, checkIn, checkOut, today)`
@@ -108,7 +108,7 @@ reports it to the `Recorder`, which `services/api_logger.go` turns into `api_cal
 | Parsing | Parallel arrays under `daily` and `hourly` into `DailyWeather[]` and `HourlyWeather[]`. Archive days are averaged into `SeasonalAverage` (average high, average low, total rain, rainy days) and the report is labelled `historical_average` |
 | Triggered | Every trip search (not cached) |
 | Inputs come from | `destinations.lat/lon` and the validated trip dates |
-| Output goes to | The weather panel of Trip Explorer |
+| Output goes to | The weather card of the Plan a trip page |
 
 ### 9. Open-Meteo Geocoding: `weather_client.go`, `GeocodeCity(ctx, city)`
 
@@ -138,7 +138,7 @@ reports it to the `Recorder`, which `services/api_logger.go` turns into `api_cal
 | `SearchFlights(ctx, origin, destination, departureDate, returnDate, today)` | `GET /v1/flightsFuture` for dates more than 7 days ahead (paid plans), otherwise `GET /v1/flights` | `iataCode`, `type=departure`, `date`; or `dep_iata`, `arr_iata`, `limit=50` | `FlightOffer[]` for the outbound leg and, when a return date is given, for the reverse route |
 
 Errors arrive as `{"error":{"code","message"}}` and are returned as readable messages.
-Triggered from the Flights tab. A selected flight is written to `bookings.flight_number`,
+Triggered from the Flights page. A selected flight is written to `bookings.flight_number`,
 `return_flight_number`, `flight_origin`, `flight_destination`, `flight_departure_date`,
 `flight_return_date`, after the flight date rules of the validator.
 
@@ -183,7 +183,7 @@ flight number / airports + dates --> [11 AviationStack | 12 OpenSky] --> booking
 | User action | `trigger_action` in the log | APIs called | Cached in SQLite |
 | --- | --- | --- | --- |
 | Search trip | `trip_search` | Geocoding (miss only), TimeAPI.io, Open-Meteo, Overpass + Geoapify Places for hotels (miss only) and for activities (miss only), Tavily events (miss only) | destination: no expiry. Hotels, activities, events: 24 h per exact query |
-| Enrich info | `hotel_enrich` | Tavily (only if no website), scraper | 7 days per hotel |
+| Get contact details | `hotel_enrich` | Tavily (only if no website), scraper | 7 days per hotel |
 | Calculate routes | `route_calculation` | Geoapify Routing, one call per activity | no |
 | Check status | `flight_status` | AviationStack, or OpenSky | no |
 | Search flights | `flight_search` | AviationStack | no |
@@ -200,7 +200,7 @@ Steps after geocoding run in parallel (goroutines), since they only need the coo
 
 A key younger than `CACHE_TTL_HOURS` is a cache hit: the rows are read from SQLite, no API
 is called, and a row with `cache_hit = true` is written to `api_call_logs` for each API that
-was spared. "Bypass the SQLite cache" in the search form forces a miss.
+was spared. Adding `refresh=true` to `GET /api/trips/search` forces a miss.
 
 ## 4. SQLite tables
 

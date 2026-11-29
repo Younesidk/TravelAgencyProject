@@ -16,7 +16,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { CalendarDays, ChevronLeft, ChevronRight, X } from "lucide-react";
-import { useApp } from "../state/AppContext";
 import { useI18n } from "../i18n";
 import type { Msg } from "../i18n";
 import { formatDate, parseDate, todayISO } from "../validation/dateSchemas";
@@ -58,15 +57,14 @@ export function DateField({
   highlight,
   className,
 }: DateFieldProps) {
-  const { clientValidation } = useApp();
   const { t, info } = useI18n();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   const selected = parseDate(value);
   const bounds = {
-    min: clientValidation && min ? parseDate(min) : null,
-    max: clientValidation && max ? parseDate(max) : null,
+    min: min ? parseDate(min) : null,
+    max: max ? parseDate(max) : null,
   };
 
   const close = useCallback((refocus: boolean) => {

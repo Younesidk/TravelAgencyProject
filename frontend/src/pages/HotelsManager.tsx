@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { BedDouble, Pencil, Plus, RefreshCw, ScanSearch, Trash2 } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import type { Destination, EnrichResult, Hotel, HotelInput } from "../types";
 import { api, errorFields, errorMessage } from "../services/api";
 import { useApp } from "../state/AppContext";
 import { msg, useI18n } from "../i18n";
 import type { Key, Msg } from "../i18n";
-import { money, prettyDateTime } from "../lib/format";
+import { money, prettyDate } from "../lib/format";
 import { SourceBadge } from "../components/SourceBadge";
 import { EnrichOutcome } from "../components/explorer/HotelList";
 import {
@@ -20,14 +20,19 @@ import {
   inputClass,
   invalidClass,
   Modal,
+  Note,
   Notice,
   SectionHeader,
   Stars,
+  tdClass,
+  theadClass,
+  thClass,
+  thEndClass,
 } from "../components/ui";
 
 type Editing = { mode: "create" } | { mode: "edit"; hotel: Hotel };
 
-/** An error about one hotel row: the row's name and what went wrong. */
+/** An error about one hotel: its name and what went wrong. */
 interface RowError {
   hotel: string;
   message: Msg;
@@ -43,7 +48,6 @@ export default function HotelsManager({ active }: { active: boolean }) {
   const [rowError, setRowError] = useState<RowError | null>(null);
 
   const [queryText, setQueryText] = useState("");
-  const [source, setSource] = useState("");
   const [destinationId, setDestinationId] = useState("");
 
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -57,7 +61,6 @@ export default function HotelsManager({ active }: { active: boolean }) {
       const [hotelRows, destinationRows] = await Promise.all([
         api.hotels.list({
           q: queryText.trim() || undefined,
-          source_api: source || undefined,
           destination_id: destinationId ? Number(destinationId) : undefined,
         }),
         api.destinations(),
@@ -69,22 +72,22 @@ export default function HotelsManager({ active }: { active: boolean }) {
     } finally {
       setLoading(false);
     }
-  }, [queryText, source, destinationId]);
+  }, [queryText, destinationId]);
 
-  // Reload on tab open, on filter change (debounced by 250 ms for typing),
-  // and when another tab changed the data.
+  // Reload when the page opens, when a filter changes (250 ms after the last
+  // key typed), and when another page changed the data.
   useEffect(() => {
     if (!active) return;
     const timer = window.setTimeout(() => void load(), 250);
     return () => window.clearTimeout(timer);
   }, [active, dataVersion, load]);
 
-  const enrich = async (hotel: Hotel, force: boolean) => {
+  const lookUp = async (hotel: Hotel) => {
     setBusyId(hotel.id);
     setRowError(null);
     setEnrichment(null);
     try {
-      const result = await api.hotels.enrich(hotel.id, force);
+      const result = await api.hotels.enrich(hotel.id, false);
       setEnrichment(result);
       setHotels((rows) => rows.map((row) => (row.id === hotel.id ? result.hotel : row)));
     } catch (caught) {
@@ -109,30 +112,20 @@ export default function HotelsManager({ active }: { active: boolean }) {
   };
 
   return (
-    <div className="space-y-5">
+    <div>
       <Card>
         <SectionHeader
+          eyebrow={t("hotelsDb.eyebrow")}
           title={t("hotelsDb.title")}
-          icon={<BedDouble className="size-5 text-brand" aria-hidden />}
           description={t("hotelsDb.description")}
           actions={
-            <>
-              <Button size="sm" onClick={load} loading={loading} icon={<RefreshCw className="size-4" aria-hidden />}>
-                {t("common.reload")}
-              </Button>
-              <Button
-                size="sm"
-                variant="primary"
-                onClick={() => setEditing({ mode: "create" })}
-                icon={<Plus className="size-4" aria-hidden />}
-              >
-                {t("hotelsDb.add")}
-              </Button>
-            </>
+            <Button variant="primary" onClick={() => setEditing({ mode: "create" })} icon={<Plus className="size-4" aria-hidden />}>
+              {t("hotelsDb.add")}
+            </Button>
           }
         />
 
-        <div className="grid gap-3 border-b border-line px-4 py-3 sm:grid-cols-3">
+        <div className="grid gap-4 px-5 pb-5 sm:grid-cols-2">
           <Field label={t("hotelsDb.nameContains")}>
             {({ id }) => (
               <input
@@ -142,16 +135,6 @@ export default function HotelsManager({ active }: { active: boolean }) {
                 onChange={(event) => setQueryText(event.target.value)}
                 className={inputClass}
               />
-            )}
-          </Field>
-          <Field label={t("hotelsDb.source")}>
-            {({ id }) => (
-              <select id={id} value={source} onChange={(event) => setSource(event.target.value)} className={inputClass}>
-                <option value="">{t("hotelsDb.allSources")}</option>
-                <option value="overpass">Overpass</option>
-                <option value="geoapify">Geoapify</option>
-                <option value="manual">{t("source.manualLong")}</option>
-              </select>
             )}
           </Field>
           <Field label={t("field.destination")}>
@@ -176,7 +159,7 @@ export default function HotelsManager({ active }: { active: boolean }) {
         </div>
 
         {(error || rowError || enrichment) && (
-          <div className="space-y-2 px-4 pt-3">
+          <div className="space-y-2 px-5 pb-5">
             {error && <Notice tone="danger">{tm(error)}</Notice>}
             {rowError && (
               <Notice tone="danger">
@@ -186,95 +169,66 @@ export default function HotelsManager({ active }: { active: boolean }) {
               </Notice>
             )}
             {enrichment && (
-              <div>
-                <EnrichOutcome
-                  outcome={enrichment}
-                  title={t(enrichment.cached ? "hotelsDb.enrichCached" : "hotelsDb.enrichDone", {
-                    hotel: enrichment.hotel.name,
-                  })}
-                />
-                {enrichment.cached && (
-                  <Button
-                    size="sm"
-                    className="mt-2"
-                    loading={busyId === enrichment.hotel.id}
-                    onClick={() => enrich(enrichment.hotel, true)}
-                  >
-                    {t("hotelsDb.forceEnrich")}
-                  </Button>
-                )}
-              </div>
+              <EnrichOutcome
+                outcome={enrichment}
+                title={t(enrichment.cached ? "hotelsDb.enrichCached" : "hotelsDb.enrichDone", {
+                  hotel: enrichment.hotel.name,
+                })}
+              />
             )}
           </div>
         )}
 
         {hotels.length === 0 && !loading ? (
-          <div className="p-4">
+          <div className="px-5 pb-5">
             <EmptyState title={t("hotelsDb.emptyTitle")}>{t("hotelsDb.emptyText")}</EmptyState>
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-start text-sm">
               <caption className="sr-only">{t("hotelsDb.caption")}</caption>
-              <thead className="border-b border-line text-xs text-muted">
+              <thead className={theadClass}>
                 <tr>
-                  {/* Column names of the SQLite table are kept as they are in the database. */}
-                  <th scope="col" className="px-4 py-2 text-start font-medium">
-                    <span className="font-mono">id</span>
-                  </th>
-                  <th scope="col" className="px-2 py-2 text-start font-medium">
+                  <th scope="col" className={thClass}>
                     {t("hotelsDb.col.name")}
                   </th>
-                  <th scope="col" className="px-2 py-2 text-start font-medium">
-                    <span className="font-mono">source_api</span>
-                  </th>
-                  <th scope="col" className="px-2 py-2 text-start font-medium">
-                    <span className="font-mono">external_id</span>
-                  </th>
-                  <th scope="col" className="px-2 py-2 text-start font-medium">
+                  <th scope="col" className={thClass}>
                     {t("field.destination")}
                   </th>
-                  <th scope="col" className="px-2 py-2 text-end font-medium">
+                  <th scope="col" className={thClass}>
+                    {t("hotelsDb.col.listing")}
+                  </th>
+                  <th scope="col" className={thEndClass}>
                     {t("hotelsDb.col.price")}
                   </th>
-                  <th scope="col" className="px-2 py-2 text-start font-medium">
+                  <th scope="col" className={thClass}>
                     {t("hotelsDb.col.enriched")}
                   </th>
-                  <th scope="col" className="px-4 py-2 text-end font-medium">
-                    {t("hotelsDb.col.actions")}
+                  <th scope="col" className={thEndClass}>
+                    <span className="sr-only">{t("hotelsDb.col.actions")}</span>
                   </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
                 {hotels.map((hotel) => (
-                  <tr key={hotel.id} className="align-top hover:bg-paper/60">
-                    <td className="px-4 py-2 font-mono text-muted">{hotel.id}</td>
-                    <td className="px-2 py-2">
-                      <p className="font-medium text-ink">{hotel.name}</p>
+                  <tr key={hotel.id} className="align-middle hover:bg-paper/60">
+                    <td className={tdClass}>
+                      <p className="font-semibold text-ink">{hotel.name}</p>
                       <Stars count={hotel.stars} />
                     </td>
-                    <td className="px-2 py-2">
+                    <td className={tdClass}>{hotel.destination?.name ?? "–"}</td>
+                    <td className={tdClass}>
                       <SourceBadge source={hotel.source_api} />
                     </td>
-                    <td
-                      className="max-w-44 truncate px-2 py-2 font-mono text-xs text-muted"
-                      dir="ltr"
-                      title={hotel.external_id}
-                    >
-                      {hotel.external_id}
-                    </td>
-                    <td className="px-2 py-2">{hotel.destination?.name ?? `#${hotel.destination_id}`}</td>
-                    <td className="px-2 py-2 text-end font-mono">{money(hotel.price_per_night)}</td>
-                    <td className="px-2 py-2">
+                    <td className={`${tdClass} text-end font-semibold whitespace-nowrap`}>{money(hotel.price_per_night)}</td>
+                    <td className={tdClass}>
                       {hotel.enriched_at ? (
-                        <Badge tone="ok" title={`enriched_at = ${hotel.enriched_at}`}>
-                          {prettyDateTime(hotel.enriched_at)}
-                        </Badge>
+                        <Badge tone="ok">{t("hotel.enrichedOn", { date: prettyDate(hotel.enriched_at.slice(0, 10), true) })}</Badge>
                       ) : (
-                        <Badge>{t("hotelsDb.notEnriched")}</Badge>
+                        <span className="text-muted">{t("hotelsDb.notEnriched")}</span>
                       )}
                     </td>
-                    <td className="px-4 py-2">
+                    <td className={tdClass}>
                       <div className="flex justify-end gap-1.5">
                         <Button
                           size="sm"
@@ -283,13 +237,7 @@ export default function HotelsManager({ active }: { active: boolean }) {
                         >
                           {t("common.edit")}
                         </Button>
-                        <Button
-                          size="sm"
-                          loading={busyId === hotel.id}
-                          onClick={() => enrich(hotel, false)}
-                          title={t("hotelsDb.enrichHint")}
-                          icon={<ScanSearch className="size-4" aria-hidden />}
-                        >
+                        <Button size="sm" loading={busyId === hotel.id} onClick={() => lookUp(hotel)} title={t("hotel.enrichHint")}>
                           {t("hotelsDb.enrich")}
                         </Button>
                         <ConfirmButton
@@ -306,11 +254,11 @@ export default function HotelsManager({ active }: { active: boolean }) {
             </table>
           </div>
         )}
-        <p className="border-t border-line px-4 py-2 text-xs text-muted">
-          {tp("unit.row", hotels.length)}
-          {t("common.sentenceEnd")} {t("hotelsDb.pricesNote")}
-        </p>
       </Card>
+      <Note className="mt-4">
+        {tp("unit.hotel", hotels.length)}
+        {t("common.sentenceEnd")} {t("hotelsDb.pricesNote")}
+      </Note>
 
       {editing && (
         <HotelFormModal
@@ -390,7 +338,7 @@ function initialState(editing: Editing): FormState {
 
 interface TextOptions {
   hint?: string;
-  /** Codes, numbers, URLs: monospace and left-to-right in every language. */
+  /** Numbers, web addresses, phone numbers: left-to-right in every language. */
   code?: boolean;
   type?: string;
 }
@@ -433,7 +381,7 @@ function HotelFormModal({ editing, destinations, onClose, onSaved }: HotelFormMo
       lat: form.lat === "" ? 0 : Number(form.lat),
       lon: form.lon === "" ? 0 : Number(form.lon),
     };
-    // An empty price on creation lets the backend apply the agency base rate.
+    // An empty price on creation lets the backend apply the agency's standard rate.
     if (form.price_per_night !== "") input.price_per_night = Number(form.price_per_night);
 
     setSaving(true);
@@ -461,7 +409,7 @@ function HotelFormModal({ editing, destinations, onClose, onSaved }: HotelFormMo
           onChange={(event) => set(key)(event.target.value)}
           aria-invalid={invalid}
           aria-describedby={describedBy}
-          className={`${inputClass} ${options.code ? "text-start font-mono" : ""} ${invalid ? invalidClass : ""}`}
+          className={`${inputClass} ${options.code ? "text-start" : ""} ${invalid ? invalidClass : ""}`}
         />
       )}
     </Field>
@@ -470,26 +418,18 @@ function HotelFormModal({ editing, destinations, onClose, onSaved }: HotelFormMo
   return (
     <Modal
       wide
-      title={editing.mode === "create" ? t("hotelForm.addTitle") : t("hotelForm.editTitle", { id: editing.hotel.id })}
+      title={editing.mode === "create" ? t("hotelForm.addTitle") : t("hotelForm.editTitle", { hotel: editing.hotel.name })}
       onClose={onClose}
       footer={
         <>
-          <Button onClick={onClose}>{t("common.close")}</Button>
+          <Button onClick={onClose}>{t("common.cancel")}</Button>
           <Button type="submit" form="hotel-form" variant="primary" loading={saving}>
-            {editing.mode === "create" ? t("hotelForm.insert") : t("hotelForm.update")}
+            {editing.mode === "create" ? t("hotelsDb.add") : t("common.save")}
           </Button>
         </>
       }
     >
       <form id="hotel-form" onSubmit={submit} noValidate className="space-y-4">
-        {editing.mode === "edit" ? (
-          <p className="rounded-md bg-paper px-3 py-2 font-mono text-xs text-muted" dir="ltr">
-            source_api = {editing.hotel.source_api} · external_id = {editing.hotel.external_id}
-          </p>
-        ) : (
-          <p className="text-sm text-muted">{t("hotelForm.manualNote")}</p>
-        )}
-
         <div className="grid gap-3 sm:grid-cols-2">
           {text("name", "field.name")}
           <Field

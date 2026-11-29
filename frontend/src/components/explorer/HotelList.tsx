@@ -1,49 +1,56 @@
 import { useState } from "react";
-import { BedDouble, ExternalLink, Globe, Mail, MapPin, Phone, ScanSearch } from "lucide-react";
+import { ExternalLink, Globe, Mail, MapPin, Phone } from "lucide-react";
 import type { EnrichResult, HotelView } from "../../types";
 import { api, errorMessage } from "../../services/api";
 import { useI18n } from "../../i18n";
 import type { Msg } from "../../i18n";
-import { distance, money, prettyDateTime } from "../../lib/format";
-import { SourceBadge } from "../SourceBadge";
-import { Badge, Button, EmptyState, Notice, Stars } from "../ui";
+import { distance, money } from "../../lib/format";
+import { Button, EmptyState, Notice, Stars } from "../ui";
+
+/** Cards shown at first, and added by each "Show more". */
+export const PAGE_SIZE = 9;
 
 interface HotelListProps {
   hotels: HotelView[];
   onBook: (hotel: HotelView) => void;
-  /** Called with the updated row after an enrichment. */
+  /** Called with the updated hotel after its contact details were looked up. */
   onHotelUpdated: (hotel: HotelView) => void;
 }
 
 export function HotelList({ hotels, onBook, onHotelUpdated }: HotelListProps) {
   const { t } = useI18n();
+  const [shown, setShown] = useState(PAGE_SIZE);
+
   if (hotels.length === 0) {
-    return (
-      <div className="p-4">
-        <EmptyState title={t("hotels.emptyTitle")}>{t("hotels.emptyText")}</EmptyState>
-      </div>
-    );
+    return <EmptyState title={t("hotels.emptyTitle")}>{t("hotels.emptyText")}</EmptyState>;
   }
   return (
-    <ul className="max-h-[34rem] divide-y divide-line overflow-y-auto" aria-label={t("hotels.title")}>
-      {hotels.map((hotel) => (
-        <HotelRow key={hotel.id} hotel={hotel} onBook={onBook} onHotelUpdated={onHotelUpdated} />
-      ))}
-    </ul>
+    <>
+      <ul className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3" aria-label={t("hotels.title")}>
+        {hotels.slice(0, shown).map((hotel) => (
+          <HotelCard key={hotel.id} hotel={hotel} onBook={onBook} onHotelUpdated={onHotelUpdated} />
+        ))}
+      </ul>
+      {shown < hotels.length && (
+        <div className="mt-6 flex justify-center">
+          <Button onClick={() => setShown(shown + PAGE_SIZE)}>{t("common.showMore")}</Button>
+        </div>
+      )}
+    </>
   );
 }
 
-function HotelRow({ hotel, onBook, onHotelUpdated }: { hotel: HotelView } & Omit<HotelListProps, "hotels">) {
+function HotelCard({ hotel, onBook, onHotelUpdated }: { hotel: HotelView } & Omit<HotelListProps, "hotels">) {
   const { t, tm } = useI18n();
-  const [enriching, setEnriching] = useState(false);
+  const [looking, setLooking] = useState(false);
   const [outcome, setOutcome] = useState<EnrichResult | null>(null);
   const [error, setError] = useState<Msg | null>(null);
   const [imageBroken, setImageBroken] = useState(false);
 
-  // "Enrich info": on demand, the backend runs Tavily (find the official
-  // website) then the scraper (read contact details) and updates the row.
-  const enrich = async () => {
-    setEnriching(true);
+  // On demand, the backend finds the hotel's official website, reads its
+  // contact details and saves them on the hotel.
+  const lookUp = async () => {
+    setLooking(true);
     setError(null);
     setOutcome(null);
     try {
@@ -53,77 +60,85 @@ function HotelRow({ hotel, onBook, onHotelUpdated }: { hotel: HotelView } & Omit
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {
-      setEnriching(false);
+      setLooking(false);
     }
   };
 
   const away = distance(hotel.distance_m);
 
   return (
-    <li className="flex flex-col gap-3 px-4 py-3 sm:flex-row">
-      {hotel.image_url && !imageBroken ? (
+    <li className="flex flex-col overflow-hidden rounded-2xl border border-line bg-card">
+      {hotel.image_url && !imageBroken && (
         <img
           src={hotel.image_url}
           alt=""
           loading="lazy"
           referrerPolicy="no-referrer"
           onError={() => setImageBroken(true)}
-          className="h-24 w-full shrink-0 rounded-md border border-line object-cover sm:w-32"
+          className="h-44 w-full object-cover"
         />
-      ) : (
-        <div className="hidden h-24 w-32 shrink-0 items-center justify-center rounded-md border border-line bg-paper text-line-strong sm:flex">
-          <BedDouble className="size-8" aria-hidden />
-        </div>
       )}
 
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <h4 className="font-semibold text-ink">{hotel.name}</h4>
+      <div className="flex flex-1 flex-col p-5">
+        {away && <p className="eyebrow">{t("hotel.fromCentre", { distance: away })}</p>}
+        <h3 className="font-display text-xl leading-snug font-semibold text-ink">
+          <bdi>{hotel.name}</bdi>
+        </h3>
+        <div className="mt-1.5">
           <Stars count={hotel.stars} />
-          <SourceBadge source={hotel.source_api} servedFrom={hotel.served_from} />
-          {hotel.enriched_at && (
-            <Badge tone="ok" title={t("hotel.enrichedOn", { date: prettyDateTime(hotel.enriched_at) })}>
-              {t("hotel.enriched")}
-            </Badge>
-          )}
         </div>
 
-        <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-[13px] text-muted">
-          <span className="inline-flex items-center gap-1">
-            <MapPin className="size-3.5" aria-hidden />
-            {hotel.address || t("hotel.noAddress")}
-          </span>
-          {away && <span>{t("hotel.fromCentre", { distance: away })}</span>}
+        <p className="mt-3 flex items-start gap-1.5 text-sm text-muted">
+          <MapPin className="mt-0.5 size-4 shrink-0" aria-hidden />
+          {hotel.address || t("hotel.noAddress")}
         </p>
 
-        {hotel.description && <p className="mt-1.5 line-clamp-2 text-sm text-ink">{hotel.description}</p>}
+        {hotel.description && <p className="mt-3 line-clamp-3 text-sm leading-relaxed text-ink">{hotel.description}</p>}
 
-        <p className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
-          {hotel.website && (
-            <a
-              href={hotel.website}
-              target="_blank"
-              rel="noreferrer noopener"
-              className="inline-flex items-center gap-1 text-brand underline-offset-2 hover:underline"
-            >
-              <Globe className="size-3.5" aria-hidden />
-              {t("hotel.website")}
-              <ExternalLink className="size-3 rtl:-scale-x-100" aria-hidden />
-            </a>
-          )}
-          {hotel.phone && (
-            <span className="inline-flex items-center gap-1 text-ink">
-              <Phone className="size-3.5 text-muted" aria-hidden />
-              <span dir="ltr">{hotel.phone}</span>
-            </span>
-          )}
-          {hotel.email && (
-            <span className="inline-flex items-center gap-1 text-ink">
-              <Mail className="size-3.5 text-muted" aria-hidden />
-              <span dir="ltr">{hotel.email}</span>
-            </span>
-          )}
-        </p>
+        {(hotel.website || hotel.phone || hotel.email) && (
+          <ul className="mt-3 space-y-1 text-sm">
+            {hotel.website && (
+              <li>
+                <a
+                  href={hotel.website}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  className="inline-flex items-center gap-1.5 text-brand underline-offset-2 hover:underline"
+                >
+                  <Globe className="size-4" aria-hidden />
+                  {t("hotel.website")}
+                  <ExternalLink className="size-3 rtl:-scale-x-100" aria-hidden />
+                </a>
+              </li>
+            )}
+            {hotel.phone && (
+              <li className="flex items-center gap-1.5 text-ink">
+                <Phone className="size-4 shrink-0 text-muted" aria-hidden />
+                <span dir="ltr">{hotel.phone}</span>
+              </li>
+            )}
+            {hotel.email && (
+              <li className="flex items-center gap-1.5 text-ink">
+                <Mail className="size-4 shrink-0 text-muted" aria-hidden />
+                <span className="break-all" dir="ltr">
+                  {hotel.email}
+                </span>
+              </li>
+            )}
+          </ul>
+        )}
+
+        <div className="mt-3">
+          <button
+            type="button"
+            onClick={lookUp}
+            disabled={looking}
+            title={t("hotel.enrichHint")}
+            className="rounded text-[13px] font-semibold text-brand underline-offset-2 hover:underline disabled:opacity-60"
+          >
+            {looking ? t("hotel.enriching") : hotel.enriched_at ? t("hotel.enrichAgain") : t("hotel.enrich")}
+          </button>
+        </div>
 
         {error && (
           <Notice tone="danger" className="mt-2">
@@ -131,45 +146,31 @@ function HotelRow({ hotel, onBook, onHotelUpdated }: { hotel: HotelView } & Omit
           </Notice>
         )}
         {outcome && <EnrichOutcome outcome={outcome} />}
-      </div>
 
-      <div className="flex shrink-0 flex-row items-center justify-between gap-2 sm:w-40 sm:flex-col sm:items-end sm:justify-start">
-        <div className="sm:text-end">
-          <p className="font-mono text-lg font-semibold text-accent">{money(hotel.price_per_night)}</p>
-          <p className="text-xs text-muted" title={t("hotel.agencyRateHint")}>
-            {t("hotel.agencyRate")}
-          </p>
-        </div>
-        <div className="flex gap-2 sm:flex-col sm:items-stretch">
-          <Button
-            size="sm"
-            loading={enriching}
-            onClick={enrich}
-            icon={<ScanSearch className="size-4" aria-hidden />}
-            title={t("hotel.enrichHint")}
-          >
-            {hotel.enriched_at ? t("hotel.enrichAgain") : t("hotel.enrich")}
-          </Button>
-          <Button size="sm" variant="primary" onClick={() => onBook(hotel)}>
-            {t("hotel.book")}
-          </Button>
+        {/* The footer stays at the bottom of the card, whatever the card's height. */}
+        <div className="mt-auto pt-5">
+          <div className="flex items-end justify-between gap-3 border-t border-line pt-4">
+            <p>
+              <span className="block text-xl font-bold text-ink">{money(hotel.price_per_night)}</span>
+              <span className="block text-xs text-muted">{t("hotel.agencyRate")}</span>
+            </p>
+            <Button variant="primary" onClick={() => onBook(hotel)}>
+              {t("hotel.book")}
+            </Button>
+          </div>
         </div>
       </div>
     </li>
   );
 }
 
-/** The steps of an enrichment (Tavily, scraper, cache), in the user's language. */
+/** What a contact-details lookup found, in the user's language. */
 export function EnrichOutcome({ outcome, title }: { outcome: EnrichResult; title?: string }) {
   const { tm } = useI18n();
   return (
     <Notice tone={outcome.notice ? "warn" : "ok"} className="mt-2">
       {title && <p className="font-medium">{title}</p>}
-      <ol className="list-inside list-decimal">
-        {outcome.steps.map((step, index) => (
-          <li key={`${step.code}-${index}`}>{tm(step)}</li>
-        ))}
-      </ol>
+      <p>{outcome.steps.map((step) => tm(step)).join(" ")}</p>
       {outcome.notice && <p className="mt-1">{tm(outcome.notice)}</p>}
     </Notice>
   );

@@ -1,40 +1,20 @@
-import { Database } from "lucide-react";
-import type { ServedFrom, SourceApi } from "../types";
+import type { SourceApi } from "../types";
 import { useI18n } from "../i18n";
 import type { Key } from "../i18n";
 import { Badge } from "./ui";
 import type { Tone } from "./ui";
 
-// API names stay as they are; only the agency's own label and the hints are translated.
-const SOURCES: Record<SourceApi, { label: string | Key; translate: boolean; tone: Tone; title: Key }> = {
-  overpass: { label: "Overpass", translate: false, tone: "brand", title: "source.overpassHint" },
-  geoapify: { label: "Geoapify", translate: false, tone: "accent", title: "source.geoapifyHint" },
-  tavily: { label: "Tavily", translate: false, tone: "warn", title: "source.tavilyHint" },
-  manual: { label: "source.manual", translate: true, tone: "neutral", title: "source.manualHint" },
+/** How a hotel reached the agency's list, in plain words. */
+const LISTINGS: Record<SourceApi, { label: Key; tone: Tone }> = {
+  overpass: { label: "source.map", tone: "neutral" },
+  geoapify: { label: "source.map", tone: "neutral" },
+  tavily: { label: "source.web", tone: "neutral" },
+  manual: { label: "source.manual", tone: "brand" },
 };
 
-/**
- * Shows where a row originally came from (source_api) and, when the current
- * answer was read from SQLite without any API call, a "SQLite Cache" badge.
- */
-export function SourceBadge({ source, servedFrom }: { source: SourceApi; servedFrom?: ServedFrom }) {
+/** Used in the Hotels management table only: customer-facing cards do not show it. */
+export function SourceBadge({ source }: { source: SourceApi }) {
   const { t } = useI18n();
-  const info = SOURCES[source];
-  return (
-    <span className="inline-flex flex-wrap items-center gap-1">
-      {info ? (
-        <Badge tone={info.tone} title={t(info.title)}>
-          {info.translate ? t(info.label as Key) : info.label}
-        </Badge>
-      ) : (
-        <Badge>{source}</Badge>
-      )}
-      {servedFrom === "sqlite_cache" && (
-        <Badge tone="ok" title={t("cache.rowFromSqliteHint")}>
-          <Database className="size-3" aria-hidden />
-          {t("cache.fromSqlite")}
-        </Badge>
-      )}
-    </span>
-  );
+  const listing = LISTINGS[source] ?? LISTINGS.overpass;
+  return <Badge tone={listing.tone}>{t(listing.label)}</Badge>;
 }
